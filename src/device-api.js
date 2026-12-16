@@ -23,6 +23,12 @@ function tehranDate(now = new Date()) {
   const part = type => parts.find(x => x.type === type)?.value || "";
   return part("year") + "-" + part("month") + "-" + part("day");
 }
+function constantTimeEqual(left, right) {
+  if (typeof left !== "string" || typeof right !== "string" || left.length !== right.length) return false;
+  let diff = 0;
+  for (let i = 0; i < left.length; i++) diff |= left.charCodeAt(i) ^ right.charCodeAt(i);
+  return diff === 0;
+}
 function validDeviceId(value) {
   return typeof value === "string" && /^kn246_[a-f0-9]{32}$/.test(value);
 }
@@ -38,7 +44,7 @@ async function deviceContext(request, env) {
     "FROM devices d JOIN users u ON u.id=d.user_id WHERE d.device_id=?"
   ).bind(id).first();
   if (!device || device.device_status !== "active" || device.user_status !== "active" ||
-      (await sha256(secret)) !== device.secret_hash) {
+      !constantTimeEqual(await sha256(secret), device.secret_hash)) {
     return { error: "device_auth_failed", status: 401 };
   }
   await env.DB.prepare("UPDATE devices SET last_seen_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE device_id=?").bind(id).run();
@@ -151,7 +157,7 @@ export async function handleDeviceApi(request, env, origin = null) {
     const secretHash = await sha256(secret);
     const existing = await env.DB.prepare("SELECT device_id, secret_hash, status FROM devices WHERE device_id=?").bind(id).first();
     if (existing) {
-      if (existing.status !== "active" || existing.secret_hash !== secretHash) return error("device_auth_failed", 409, origin);
+      if (existing.status !== "active" || !constantTimeEqual(existing.secret_hash, secretHash)) return error("device_auth_failed", 409, origin);
       return reply({ success: true, registered: true, existing: true }, 200, origin);
     }
     let user = await env.DB.prepare("SELECT id FROM users WHERE device_id=?").bind(id).first();
