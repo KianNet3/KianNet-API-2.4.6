@@ -267,15 +267,22 @@ export default {
       if (quotaMatch && request.method === "PATCH") {
         const body = await readJson(request), userId = Number(quotaMatch[1]);
         const free = body?.free_daily_minutes, purchased = body?.purchased_daily_minutes;
+        const expiry = body?.subscription_expires_at;
+        const validExpiry = expiry === undefined || expiry === null ||
+          (typeof expiry === "string" && !Number.isNaN(Date.parse(expiry)) && expiry.length <= 40);
         if (!Number.isSafeInteger(userId) ||
           (free !== undefined && (!Number.isSafeInteger(free) || free < 0 || free > 1000000)) ||
           (purchased !== undefined && (!Number.isSafeInteger(purchased) || purchased < 0 || purchased > 1000000)) ||
-          (free === undefined && purchased === undefined)) return fail("Provide valid quota values", 400, origin);
+          !validExpiry || (free === undefined && purchased === undefined && expiry === undefined)) {
+          return fail("Provide valid quota values and an ISO subscription expiry", 400, origin);
+        }
         const user = await env.DB.prepare("SELECT id FROM users WHERE id = ?").bind(userId).first();
         if (!user) return fail("User not found", 404, origin);
         await env.DB.prepare("INSERT OR IGNORE INTO user_quotas (user_id) VALUES (?)").bind(userId).run();
         if (free !== undefined) await env.DB.prepare("UPDATE user_quotas SET free_daily_minutes = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE user_id = ?").bind(free, userId).run();
         if (purchased !== undefined) await env.DB.prepare("UPDATE user_quotas SET purchased_daily_minutes = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE user_id = ?").bind(purchased, userId).run();
+        if (expiry !== undefined) await env.DB.prepare("UPDATE user_quotas SET subscription_expires_at = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE user_id = ?").bind(expiry, userId).run();
+        await env.DB.prepare("INSERT INTO admin_audit_logs (actor, action, target_type, target_id, details) VALUES ('admin','user_quota_updated','user',?,?)").bind(String(userId), JSON.stringify({free_daily_minutes:free,purchased_daily_minutes:purchased,subscription_expires_at:expiry})).run();
         return json({ success: true }, 200, origin);
       }
 
@@ -296,6 +303,18 @@ export default {
           return fail("Purchase is not pending", 409, origin);
         }
         return json({ success: true, purchase_id: purchaseId, applied: true }, 200, origin);
+      }
+      const rejectMatch = url.pathname.match(/^\/admin\/purchases\/([a-f0-9-]+)\/reject$/i);
+      if (rejectMatch && request.method === "POST") {
+        const purchaseId = rejectMatch[1];
+        const result = await env.DB.prepare("UPDATE purchases SET status = 'rejected' WHERE id = ? AND status = 'pending'").bind(purchaseId).run();
+        if (result.meta?.changes !== 1) {
+          const existing = await env.DB.prepare("SELECT status FROM purchases WHERE id = ?").bind(purchaseId).first();
+          if (!existing) return fail("Purchase not found", 404, origin);
+          return fail("Purchase is not pending", 409, origin);
+        }
+        await env.DB.prepare("INSERT INTO admin_audit_logs (actor, action, target_type, target_id, details) VALUES ('admin','purchase_rejected','purchase',?,NULL)").bind(purchaseId).run();
+        return json({ success: true, purchase_id: purchaseId, status: "rejected" }, 200, origin);
       }
       return fail("Not found", 404, origin);
     } catch {
