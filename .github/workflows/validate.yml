@@ -43,6 +43,7 @@ jobs:
           INSERT INTO devices (device_id, user_id, secret_hash) VALUES ('kn246_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 1, 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb');
           INSERT INTO device_sessions (session_id, device_id, started_at_ms, last_heartbeat_ms, quota_date, active)
           VALUES ('session-test-1', 'kn246_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 1000, 1000, '2026-12-16', 1);
+          CREATE UNIQUE INDEX idx_device_sessions_one_active_test ON device_sessions(device_id) WHERE active = 1;
           SQL
           test "$(sqlite3 "$DB_FILE" 'SELECT purchased_daily_minutes FROM user_quotas WHERE user_id = 1;')" = "25"
           test "$(sqlite3 "$DB_FILE" "SELECT COUNT(*) FROM subscription_plans WHERE id = 'plan-test-1' AND enabled = 1;")" = "1"
