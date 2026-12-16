@@ -51,8 +51,13 @@ Set `minimum_supported_app_version` to `2.4.6` only after release cutover. The p
 | POST | `/bot/users/upsert` | Bot |
 | POST | `/bot/purchases` | Bot |
 | GET | `/admin/users` | Admin |
+| POST | `/admin/users` | Admin |
 | PATCH | `/admin/users/:id/quota` | Admin |
+| PATCH | `/admin/users/:id/status` | Admin |
+| GET | `/admin/ads` | Admin |
+| PATCH | `/admin/ads` | Admin |
 | GET | `/admin/purchases` | Admin |
 | POST | `/admin/purchases/:id/approve` | Admin |
+| POST | `/admin/purchases/:id/reject` | Admin |
 
-User blocking, dedicated device management, complete subscription records, ad management and full Telegram bot integration are not implemented yet.
+The API branch now supports admin-created users, quota and expiry edits, blocking/unblocking, purchase approval/rejection, app version settings and ad configuration. Dedicated device enrollment/authentication, an app usage/remaining-time API, a configurable subscription-plan catalog, and full Telegram bot integration remain unfinished. The ads migration and all branch changes are still pending review and are not deployed to production.
