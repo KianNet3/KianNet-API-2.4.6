@@ -23,6 +23,19 @@ function fail(message, status = 400, origin = null) {
 async function readJson(request) {
   try { return await request.json(); } catch { return null; }
 }
+function versionParts(value) {
+  if (typeof value !== "string" || !/^\\d+(?:\\.\\d+){1,3}$/.test(value)) return null;
+  return value.split(".").map(Number);
+}
+function compareVersions(a, b) {
+  const av = versionParts(a), bv = versionParts(b);
+  if (!av || !bv) return null;
+  for (let i = 0; i < Math.max(av.length, bv.length); i++) {
+    const x = av[i] || 0, y = bv[i] || 0;
+    if (x !== y) return x < y ? -1 : 1;
+  }
+  return 0;
+}
 function authorized(request, key) {
   const supplied = request.headers.get("x-api-key");
   if (typeof key !== "string" || !key || typeof supplied !== "string") return false;
@@ -46,11 +59,66 @@ export default {
         return json({ success: true, service: "KianNet Central API", version: "1.1.0", database: check?.ok === 1 ? "connected" : "error" }, 200, origin);
       }
 
+      if (url.pathname === "/app/version-check" && request.method === "GET") {
+        const suppliedVersion = url.searchParams.get("version") || "";
+        const settings = await env.DB.prepare(
+          "SELECT setting_key, setting_value FROM app_settings WHERE setting_key IN ('latest_app_version','minimum_supported_app_version','app_update_message','app_download_url')"
+        ).all();
+        const config = Object.fromEntries((settings.results || []).map(row => [row.setting_key, row.setting_value]));
+        const latest = config.latest_app_version || "2.4.6";
+        const minimum = config.minimum_supported_app_version || "2.4.5";
+        const comparison = compareVersions(suppliedVersion, minimum);
+        if (comparison === null) return fail("A valid app version is required", 400, origin);
+        const allowed = comparison >= 0;
+        return json({
+          success: true, allowed, force_update: !allowed,
+          current_version: latest, minimum_supported_version: minimum,
+          message: config.app_update_message || "نسخه جدید KianNet منتشر شده است. لطفاً برنامه را به‌روزرسانی کنید.",
+          download_url: config.app_download_url || null
+        }, allowed ? 200 : 426, origin);
+      }
+
+      if (url.pathname === "/bot/settings" && request.method === "GET") {
+        if (!authorized(request, env.BOT_API_KEY)) return fail("Unauthorized", 401, origin);
+        const rows = await env.DB.prepare("SELECT setting_key, setting_value FROM app_settings").all();
+        return json({ success: true, settings: Object.fromEntries((rows.results || []).map(row => [row.setting_key, row.setting_value])) }, 200, origin);
+      }
+
       if (url.pathname.startsWith("/bot/")) {
         if (!authorized(request, env.BOT_API_KEY)) return fail("Unauthorized", 401, origin);
       } else if (url.pathname.startsWith("/admin/")) {
         if (!authorized(request, env.ADMIN_API_KEY)) return fail("Unauthorized", 401, origin);
       } else return fail("Not found", 404, origin);
+      if (url.pathname === "/admin/settings" && request.method === "GET") {
+        const rows = await env.DB.prepare("SELECT setting_key, setting_value FROM app_settings").all();
+        return json({ success: true, settings: Object.fromEntries((rows.results || []).map(row => [row.setting_key, row.setting_value])) }, 200, origin);
+      }
+
+      if (url.pathname === "/admin/settings" && request.method === "PATCH") {
+        const body = await readJson(request);
+        const allowedKeys = {
+          default_free_daily_minutes: value => Number.isSafeInteger(value) && value >= 0 && value <= 1000000,
+          latest_app_version: value => typeof value === "string" && versionParts(value) !== null,
+          minimum_supported_app_version: value => typeof value === "string" && versionParts(value) !== null,
+          app_update_message: value => typeof value === "string" && value.length <= 500,
+          app_download_url: value => typeof value === "string" && value.length <= 1000 && (value === "" || /^https:\/\//i.test(value))
+        };
+        const updates = Object.entries(allowedKeys).filter(([key]) => body && Object.hasOwn(body, key));
+        if (!updates.length || updates.some(([key, validate]) => !validate(body[key]))) return fail("Invalid settings payload", 400, origin);
+        for (const [key] of updates) {
+          await env.DB.prepare("INSERT INTO app_settings (setting_key, setting_value, updated_at) VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value, updated_at = excluded.updated_at")
+            .bind(key, String(body[key])).run();
+        }
+        const freeUpdate = updates.find(([key]) => key === "default_free_daily_minutes");
+        if (freeUpdate && body.apply_to_existing === true) {
+          await env.DB.prepare("UPDATE user_quotas SET free_daily_minutes = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')")
+            .bind(body.default_free_daily_minutes).run();
+        }
+        await env.DB.prepare("INSERT INTO admin_audit_logs (actor, action, target_type, details) VALUES (?, ?, ?, ?)")
+          .bind("admin", "settings_updated", "app_settings", JSON.stringify(Object.fromEntries(updates.map(([key]) => [key, body[key]])))).run();
+        return json({ success: true, updated: updates.map(([key]) => key), applied_to_existing_users: freeUpdate ? body.apply_to_existing === true : false }, 200, origin);
+      }
+
 
       if (url.pathname === "/bot/users/upsert" && request.method === "POST") {
         const body = await readJson(request);
@@ -64,7 +132,9 @@ export default {
           display_name = COALESCE(excluded.display_name, users.display_name),
           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`).bind(telegramId, deviceId || null, displayName || null).run();
         const user = await env.DB.prepare("SELECT id, telegram_id, device_id, display_name, status FROM users WHERE telegram_id = ?").bind(telegramId).first();
-        await env.DB.prepare("INSERT OR IGNORE INTO user_quotas (user_id) VALUES (?)").bind(user.id).run();
+        const freeSetting = await env.DB.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'default_free_daily_minutes'").first();
+        const defaultFree = Number(freeSetting?.setting_value ?? 70);
+        await env.DB.prepare("INSERT OR IGNORE INTO user_quotas (user_id, free_daily_minutes) VALUES (?, ?)").bind(user.id, defaultFree).run();
         return json({ success: true, user }, 200, origin);
       }
 
