@@ -193,6 +193,10 @@ export default {
         const body = await readJson(request);
         const allowedKeys = {
           default_free_daily_minutes: value => Number.isSafeInteger(value) && value >= 0 && value <= 1000000,
+          free_quota_enabled: value => typeof value === "boolean",
+          free_quota_first_session_minutes: value => Number.isSafeInteger(value) && value >= 1 && value <= 1440,
+          price_per_minute_30_days_toman: value => Number.isSafeInteger(value) && value >= 0 && value <= 100000000,
+          price_per_minute_60_days_toman: value => Number.isSafeInteger(value) && value >= 0 && value <= 100000000,
           latest_app_version: value => typeof value === "string" && versionParts(value) !== null,
           minimum_supported_app_version: value => typeof value === "string" && versionParts(value) !== null,
           app_update_message: value => typeof value === "string" && value.length <= 500,
