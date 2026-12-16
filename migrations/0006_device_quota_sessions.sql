@@ -27,3 +27,7 @@ INSERT OR IGNORE INTO app_settings (setting_key, setting_value)
 VALUES
   ('price_per_minute_30_days_toman', '1000'),
   ('price_per_minute_60_days_toman', '1650');
+INSERT OR IGNORE INTO app_settings (setting_key, setting_value)
+VALUES
+  ('free_quota_enabled', 'true'),
+  ('free_quota_first_session_minutes', '40');
