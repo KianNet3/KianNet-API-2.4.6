@@ -22,3 +22,8 @@ CREATE TABLE IF NOT EXISTS device_sessions (
   FOREIGN KEY (device_id) REFERENCES devices(device_id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_device_sessions_active ON device_sessions(device_id, active);
+
+INSERT OR IGNORE INTO app_settings (setting_key, setting_value)
+VALUES
+  ('price_per_minute_30_days_toman', '1000'),
+  ('price_per_minute_60_days_toman', '1650');
