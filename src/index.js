@@ -176,7 +176,7 @@ export default {
                 (item.image_url && !/^https:\\/\\//i.test(item.image_url)) ||
                 typeof item.target_url !== "string" || item.target_url.length > 1000 ||
                 (item.target_url && !/^https:\\/\\//i.test(item.target_url)) ||
-                typeof item.enabled !== "boolean())))) return fail("Invalid ads settings", 400, origin);
+                typeof item.enabled !== "boolean")))) return fail("Invalid ads settings", 400, origin);
         const updates = [];
         if (body.home_enabled !== undefined) updates.push(["ads_home_enabled", String(body.home_enabled)]);
         if (body.interstitial_enabled !== undefined) updates.push(["ads_interstitial_enabled", String(body.interstitial_enabled)]);
@@ -187,7 +187,7 @@ export default {
         return json({ success: true, updated: updates.map(row => row[0]) }, 200, origin);
       }
 
-      const userStatusMatch = url.pathname.match(/^\\/admin\\/users\\/(\\d+)\\/status$/);
+      const userStatusMatch = url.pathname.match(/^\/admin\/users\/(\d+)\/status$/);
       if (userStatusMatch && request.method === "PATCH") {
         const body = await readJson(request);
         if (!["active", "blocked"].includes(body?.status)) return fail("Status must be active or blocked", 400, origin);
