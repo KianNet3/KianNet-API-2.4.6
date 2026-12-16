@@ -242,7 +242,7 @@ export default {
         const telegramId = String(body?.telegram_id ?? "").trim();
         const displayName = String(body?.display_name ?? "").trim().slice(0, 160);
         const deviceId = body?.device_id == null ? null : String(body.device_id).trim().slice(0, 160);
-        if (!/^\\d{1,32}$/.test(telegramId)) return fail("A valid telegram_id is required", 400, origin);
+        if (!/^\d{1,32}$/.test(telegramId)) return fail("A valid telegram_id is required", 400, origin);
         if (deviceId === "") return fail("device_id cannot be empty", 400, origin);
         const existing = await env.DB.prepare("SELECT id FROM users WHERE telegram_id = ? OR (? IS NOT NULL AND device_id = ?)").bind(telegramId, deviceId, deviceId).first();
         if (existing) return fail("User or device already exists", 409, origin);
