@@ -173,9 +173,9 @@ export default {
             (body.items !== undefined && (!Array.isArray(body.items) || body.items.length > 50 ||
               body.items.some(item => !item || typeof item.title !== "string" || item.title.length > 120 ||
                 typeof item.image_url !== "string" || item.image_url.length > 1000 ||
-                (item.image_url && !/^https:\/\/\//i.test(item.image_url)) ||
+                (item.image_url && !new RegExp("^https://", "i").test(item.image_url)) ||
                 typeof item.target_url !== "string" || item.target_url.length > 1000 ||
-                (item.target_url && !/^https:\/\/\//i.test(item.target_url)) ||
+                (item.target_url && !new RegExp("^https://", "i").test(item.target_url)) ||
                 typeof item.enabled !== "boolean")))) return fail("Invalid ads settings", 400, origin);
         const updates = [];
         if (body.home_enabled !== undefined) updates.push(["ads_home_enabled", String(body.home_enabled)]);
