@@ -24,7 +24,7 @@ async function readJson(request) {
   try { return await request.json(); } catch { return null; }
 }
 function versionParts(value) {
-  if (typeof value !== "string" || !/^\\d+(?:\\.\\d+){1,3}$/.test(value)) return null;
+  if (typeof value !== "string" || !/^\d+(?:\.\d+){1,3}$/.test(value)) return null;
   return value.split(".").map(Number);
 }
 function compareVersions(a, b) {
