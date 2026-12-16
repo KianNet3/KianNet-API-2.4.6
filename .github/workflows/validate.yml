@@ -7,7 +7,7 @@ on:
     branches: [main, api-version-and-global-settings]
 
 jobs:
-  syntax:
+  syntax-and-migrations:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -16,3 +16,29 @@ jobs:
           node-version: 22
       - name: Check Worker syntax
         run: node --check src/index.js
+      - name: Install SQLite
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y sqlite3
+      - name: Apply all migrations to a clean test database
+        run: |
+          set -euo pipefail
+          DB_FILE=/tmp/kiannet-test.sqlite
+          for migration in migrations/*.sql; do
+            echo "Applying $migration"
+            sqlite3 -bail "$DB_FILE" < "$migration"
+          done
+          sqlite3 -bail "$DB_FILE" <<'SQL'
+          PRAGMA foreign_keys = ON;
+          INSERT INTO users (telegram_id, display_name) VALUES ('123456789', 'Migration Test');
+          INSERT INTO purchases (id, user_id, minutes_per_day, duration_days, price_toman)
+          VALUES ('test-purchase-1', 1, 25, 30, 20000);
+          UPDATE purchases SET status = 'paid' WHERE id = 'test-purchase-1';
+          UPDATE purchases SET status = 'paid' WHERE id = 'test-purchase-1';
+          SELECT CASE WHEN purchased_daily_minutes = 25 THEN 1 ELSE RAISE(ABORT, 'purchase trigger applied quota incorrectly') END
+          FROM user_quotas WHERE user_id = 1;
+          SELECT CASE WHEN setting_value = '2.4.5' THEN 1 ELSE RAISE(ABORT, 'minimum app version default changed') END
+          FROM app_settings WHERE setting_key = 'minimum_supported_app_version';
+          SELECT CASE WHEN setting_value = '70' THEN 1 ELSE RAISE(ABORT, 'default free quota is not 70') END
+          FROM app_settings WHERE setting_key = 'default_free_daily_minutes';
+          SQL
