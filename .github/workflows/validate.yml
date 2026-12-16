@@ -50,3 +50,5 @@ jobs:
 
           test "$(sqlite3 "$DB_FILE" "SELECT COUNT(*) FROM devices WHERE device_id = 'kn246_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';")" = "1"
           test "$(sqlite3 "$DB_FILE" "SELECT COUNT(*) FROM device_sessions WHERE session_id = 'session-test-1' AND active = 1;")" = "1"
+          test "$(sqlite3 "$DB_FILE" "SELECT setting_value FROM app_settings WHERE setting_key = 'price_per_minute_30_days_toman';")" = "1000"
+          test "$(sqlite3 "$DB_FILE" "SELECT setting_value FROM app_settings WHERE setting_key = 'price_per_minute_60_days_toman';")" = "1650"
