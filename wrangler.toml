@@ -1,0 +1,9 @@
+name = "kiannet-api-246"
+main = "src/index.js"
+compatibility_date = "2026-12-16"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "kiannet-main-db"
+database_id = "8edb564c-4e45-4239-bb2a-638c9afba87f"
+migrations_dir = "database"
