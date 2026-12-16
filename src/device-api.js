@@ -38,9 +38,10 @@ async function deviceContext(request, env) {
     "FROM devices d JOIN users u ON u.id=d.user_id WHERE d.device_id=?"
   ).bind(id).first();
   if (!device || device.device_status !== "active" || device.user_status !== "active" ||
-      !(await sha256(secret)).localeCompare(device.secret_hash) === 0) {
+      (await sha256(secret)) !== device.secret_hash) {
     return { error: "device_auth_failed", status: 401 };
   }
+  await env.DB.prepare("UPDATE devices SET last_seen_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE device_id=?").bind(id).run();
   const quota = await env.DB.prepare(
     "SELECT free_daily_minutes, purchased_daily_minutes, free_used_ms, purchased_used_ms, quota_date, subscription_expires_at " +
     "FROM user_quotas WHERE user_id=?"
@@ -86,7 +87,7 @@ async function settle(env, ctx, nowMs) {
       .bind(today, nowMs, session.session_id).run();
     return { quota, active: true, limitReached: false };
   }
-  const elapsed = Math.max(0, Math.min(nowMs - Number(session.last_heartbeat_ms || nowMs), 120000));
+  const elapsed = Math.max(0, nowMs - Number(session.last_heartbeat_ms || nowMs));
   const nums = quotaNumbers(quota, nowMs);
   const freeCharge = Math.min(elapsed, nums.freeRemainingMs);
   const paidCharge = Math.min(Math.max(0, elapsed - freeCharge), nums.paidRemainingMs);
