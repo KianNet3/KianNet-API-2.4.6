@@ -1,3 +1,5 @@
+import { handleDeviceApi } from "./device-api.js";
+
 const PANEL_ORIGIN = "https://kiannet3.github.io";
 
 function corsHeaders(origin) {
@@ -110,6 +112,10 @@ export default {
         }, allowed ? 200 : 426, origin);
       }
 
+      if (url.pathname.startsWith("/v1/")) {
+        return await handleDeviceApi(request, env, origin);
+      }
+
       if (url.pathname === "/bot/settings" && request.method === "GET") {
         if (!authorized(request, env.BOT_API_KEY)) return fail("Unauthorized", 401, origin);
         const rows = await env.DB.prepare("SELECT setting_key, setting_value FROM app_settings").all();
@@ -187,6 +193,10 @@ export default {
         const body = await readJson(request);
         const allowedKeys = {
           default_free_daily_minutes: value => Number.isSafeInteger(value) && value >= 0 && value <= 1000000,
+          free_quota_enabled: value => typeof value === "boolean",
+          free_quota_first_session_minutes: value => Number.isSafeInteger(value) && value >= 1 && value <= 1440,
+          price_per_minute_30_days_toman: value => Number.isSafeInteger(value) && value >= 0 && value <= 100000000,
+          price_per_minute_60_days_toman: value => Number.isSafeInteger(value) && value >= 0 && value <= 100000000,
           latest_app_version: value => typeof value === "string" && versionParts(value) !== null,
           minimum_supported_app_version: value => typeof value === "string" && versionParts(value) !== null,
           app_update_message: value => typeof value === "string" && value.length <= 500,
@@ -278,8 +288,11 @@ export default {
         }
         const user = await env.DB.prepare("SELECT id FROM users WHERE telegram_id = ? AND status = 'active'").bind(telegramId).first();
         if (!user) return fail("Active user not found", 404, origin);
-        const setting = await env.DB.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'price_per_minute_toman'").first();
-        const rate = Number(setting?.setting_value ?? 800);
+        const priceKey = days === 30 ? "price_per_minute_30_days_toman" :
+          days === 60 ? "price_per_minute_60_days_toman" : "price_per_minute_toman";
+        const setting = await env.DB.prepare("SELECT setting_value FROM app_settings WHERE setting_key = ?").bind(priceKey).first();
+        const fallbackRate = days === 30 ? 1000 : days === 60 ? 1650 : 1000;
+        const rate = Number(setting?.setting_value ?? fallbackRate);
         if (!Number.isSafeInteger(rate) || rate < 0) return fail("Invalid price configuration", 500, origin);
         const price = minutes * rate;
         if (!Number.isSafeInteger(price)) return fail("Purchase price is too large", 400, origin);
