@@ -1,4 +1,5 @@
 name: Validate API
+# Final engineering validation after device quota and pricing changes.
 
 on:
   pull_request:
