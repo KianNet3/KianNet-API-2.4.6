@@ -1,0 +1,11 @@
+{
+  "name": "kiannet-central-api",
+  "private": true,
+  "version": "1.1.0",
+  "scripts": {
+    "deploy": "wrangler d1 migrations apply DB --remote --force && wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}
