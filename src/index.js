@@ -322,8 +322,13 @@ export default {
 
       if (url.pathname === "/admin/users" && request.method === "GET") {
         const result = await env.DB.prepare(`SELECT u.id, u.telegram_id, u.device_id, u.display_name, u.status,
-          q.free_daily_minutes, q.purchased_daily_minutes, q.used_today_minutes, q.quota_date, q.subscription_expires_at
-          FROM users u LEFT JOIN user_quotas q ON q.user_id = u.id ORDER BY u.id DESC LIMIT 500`).all();
+          q.free_daily_minutes, q.purchased_daily_minutes, q.free_used_ms, q.purchased_used_ms,
+          q.used_today_minutes, q.quota_date, q.subscription_expires_at,
+          CASE WHEN EXISTS (
+            SELECT 1 FROM devices d JOIN device_sessions s ON s.device_id=d.device_id
+            WHERE d.user_id=u.id AND d.status='active' AND s.active=1 AND s.last_heartbeat_ms>?
+          ) THEN 1 ELSE 0 END AS active
+          FROM users u LEFT JOIN user_quotas q ON q.user_id = u.id ORDER BY u.id DESC LIMIT 500`).bind(Date.now()-30000).all();
         return json({ success: true, users: result.results || [] }, 200, origin);
       }
 
