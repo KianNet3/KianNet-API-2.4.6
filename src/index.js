@@ -127,6 +127,57 @@ export default {
       } else if (url.pathname.startsWith("/admin/")) {
         if (!await adminAuthorized(request, env.ADMIN_API_KEY)) return fail("Unauthorized", 401, origin);
       } else return fail("Not found", 404, origin);
+      if (url.pathname === "/admin/plans" && request.method === "GET") {
+        const result = await env.DB.prepare(
+          "SELECT id, name, minutes_per_day, duration_days, price_toman, enabled, sort_order, created_at, updated_at FROM subscription_plans ORDER BY sort_order ASC, created_at ASC"
+        ).all();
+        return json({ success: true, plans: result.results || [] }, 200, origin);
+      }
+
+      if (url.pathname === "/admin/plans" && request.method === "POST") {
+        const body = await readJson(request);
+        const name = typeof body?.name === "string" ? body.name.trim().slice(0, 120) : "";
+        const minutes = body?.minutes_per_day, days = body?.duration_days, price = body?.price_toman;
+        const enabled = body?.enabled === undefined ? true : body.enabled;
+        const sortOrder = body?.sort_order === undefined ? 0 : body.sort_order;
+        if (!name || !Number.isSafeInteger(minutes) || minutes < 1 || minutes > 1000000 ||
+            !Number.isSafeInteger(days) || days < 1 || days > 3650 ||
+            !Number.isSafeInteger(price) || price < 0 || price > 1000000000 ||
+            typeof enabled !== "boolean" || !Number.isSafeInteger(sortOrder) || sortOrder < 0 || sortOrder > 100000) {
+          return fail("Invalid subscription plan fields", 400, origin);
+        }
+        const id = crypto.randomUUID();
+        await env.DB.prepare(
+          "INSERT INTO subscription_plans (id, name, minutes_per_day, duration_days, price_toman, enabled, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?)"
+        ).bind(id, name, minutes, days, price, enabled ? 1 : 0, sortOrder).run();
+        await env.DB.prepare("INSERT INTO admin_audit_logs (actor, action, target_type, target_id, details) VALUES ('admin','plan_created','subscription_plan',?,?)")
+          .bind(id, JSON.stringify({ name, minutes_per_day: minutes, duration_days: days, price_toman: price })).run();
+        return json({ success: true, plan: { id, name, minutes_per_day: minutes, duration_days: days, price_toman: price, enabled, sort_order: sortOrder } }, 201, origin);
+      }
+
+      const planMatch = url.pathname.match(/^\/admin\/plans\/([a-f0-9-]+)$/i);
+      if (planMatch && request.method === "PATCH") {
+        const body = await readJson(request), id = planMatch[1];
+        const validators = {
+          name: value => typeof value === "string" && value.trim().length >= 1 && value.trim().length <= 120,
+          minutes_per_day: value => Number.isSafeInteger(value) && value >= 1 && value <= 1000000,
+          duration_days: value => Number.isSafeInteger(value) && value >= 1 && value <= 3650,
+          price_toman: value => Number.isSafeInteger(value) && value >= 0 && value <= 1000000000,
+          enabled: value => typeof value === "boolean",
+          sort_order: value => Number.isSafeInteger(value) && value >= 0 && value <= 100000
+        };
+        const updates = Object.entries(validators).filter(([key]) => body && Object.hasOwn(body, key));
+        if (!updates.length || updates.some(([key, validate]) => !validate(body[key]))) return fail("Invalid subscription plan fields", 400, origin);
+        const sets = updates.map(([key]) => key + " = ?");
+        const values = updates.map(([key]) => key === "name" ? body[key].trim() : key === "enabled" ? (body[key] ? 1 : 0) : body[key]);
+        sets.push("updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')");
+        const result = await env.DB.prepare("UPDATE subscription_plans SET " + sets.join(", ") + " WHERE id = ?").bind(...values, id).run();
+        if (result.meta?.changes !== 1) return fail("Plan not found", 404, origin);
+        await env.DB.prepare("INSERT INTO admin_audit_logs (actor, action, target_type, target_id, details) VALUES ('admin','plan_updated','subscription_plan',?,?)")
+          .bind(id, JSON.stringify(body)).run();
+        return json({ success: true, plan_id: id }, 200, origin);
+      }
+
       if (url.pathname === "/admin/settings" && request.method === "GET") {
         const rows = await env.DB.prepare("SELECT setting_key, setting_value FROM app_settings").all();
         return json({ success: true, settings: Object.fromEntries((rows.results || []).map(row => [row.setting_key, row.setting_value])) }, 200, origin);
