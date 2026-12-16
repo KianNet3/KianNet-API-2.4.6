@@ -1,5 +1,5 @@
 name: Validate API
-# Final engineering validation after device quota, pricing and credential hardening.
+# Final engineering validation after device quota, pricing, credential hardening and paid-time rollover fix.
 
 on:
   pull_request:
