@@ -35,10 +35,7 @@ jobs:
           VALUES ('test-purchase-1', 1, 25, 30, 20000);
           UPDATE purchases SET status = 'paid' WHERE id = 'test-purchase-1';
           UPDATE purchases SET status = 'paid' WHERE id = 'test-purchase-1';
-          SELECT CASE WHEN purchased_daily_minutes = 25 THEN 1 ELSE RAISE(ABORT, 'purchase trigger applied quota incorrectly') END
-          FROM user_quotas WHERE user_id = 1;
-          SELECT CASE WHEN setting_value = '2.4.5' THEN 1 ELSE RAISE(ABORT, 'minimum app version default changed') END
-          FROM app_settings WHERE setting_key = 'minimum_supported_app_version';
-          SELECT CASE WHEN setting_value = '70' THEN 1 ELSE RAISE(ABORT, 'default free quota is not 70') END
-          FROM app_settings WHERE setting_key = 'default_free_daily_minutes';
           SQL
+          test "$(sqlite3 "$DB_FILE" 'SELECT purchased_daily_minutes FROM user_quotas WHERE user_id = 1;')" = "25"
+          test "$(sqlite3 "$DB_FILE" "SELECT setting_value FROM app_settings WHERE setting_key = 'minimum_supported_app_version';")" = "2.4.5"
+          test "$(sqlite3 "$DB_FILE" "SELECT setting_value FROM app_settings WHERE setting_key = 'default_free_daily_minutes';")" = "70"
