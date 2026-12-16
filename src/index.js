@@ -3,7 +3,7 @@ const PANEL_ORIGIN = "https://kiannet3.github.io";
 function corsHeaders(origin) {
   const headers = {
     "access-control-allow-methods": "GET, POST, PATCH, OPTIONS",
-    "access-control-allow-headers": "content-type, x-api-key",
+    "access-control-allow-headers": "content-type, x-api-key, authorization",
     "access-control-max-age": "86400",
     "vary": "Origin"
   };
@@ -36,14 +36,46 @@ function compareVersions(a, b) {
   }
   return 0;
 }
-function authorized(request, key) {
-  const supplied = request.headers.get("x-api-key");
-  if (typeof key !== "string" || !key || typeof supplied !== "string") return false;
-  const a = new TextEncoder().encode(supplied), b = new TextEncoder().encode(key);
+function constantTimeEqual(left, right) {
+  if (typeof left !== "string" || typeof right !== "string" || !left || !right) return false;
+  const a = new TextEncoder().encode(left), b = new TextEncoder().encode(right);
   if (a.length !== b.length) return false;
   let diff = 0;
   for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
   return diff === 0;
+}
+function authorized(request, key) {
+  return constantTimeEqual(request.headers.get("x-api-key"), key);
+}
+function base64UrlEncode(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
+}
+function base64UrlDecode(value) {
+  const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+  const binary = atob(normalized + "=".repeat((4 - normalized.length % 4) % 4));
+  return Uint8Array.from(binary, char => char.charCodeAt(0));
+}
+async function createAdminSession(secret) {
+  const payload = base64UrlEncode(new TextEncoder().encode(JSON.stringify({ role: "admin", exp: Math.floor(Date.now() / 1000) + 8 * 60 * 60 })));
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payload));
+  return payload + "." + base64UrlEncode(new Uint8Array(signature));
+}
+async function adminAuthorized(request, secret) {
+  if (authorized(request, secret)) return true;
+  const header = request.headers.get("authorization") || "";
+  if (!header.startsWith("Bearer ")) return false;
+  const token = header.slice(7), parts = token.split(".");
+  if (parts.length !== 2) return false;
+  try {
+    const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+    const valid = await crypto.subtle.verify("HMAC", key, base64UrlDecode(parts[1]), new TextEncoder().encode(parts[0]));
+    if (!valid) return false;
+    const payload = JSON.parse(new TextDecoder().decode(base64UrlDecode(parts[0])));
+    return payload.role === "admin" && Number.isInteger(payload.exp) && payload.exp > Math.floor(Date.now() / 1000);
+  } catch { return false; }
 }
 
 export default {
@@ -84,10 +116,16 @@ export default {
         return json({ success: true, settings: Object.fromEntries((rows.results || []).map(row => [row.setting_key, row.setting_value])) }, 200, origin);
       }
 
+      if (url.pathname === "/admin/auth/login" && request.method === "POST") {
+        const body = await readJson(request);
+        if (!constantTimeEqual(body?.password, env.ADMIN_API_KEY)) return fail("Unauthorized", 401, origin);
+        return json({ success: true, token: await createAdminSession(env.ADMIN_API_KEY), expires_in: 28800 }, 200, origin);
+      }
+
       if (url.pathname.startsWith("/bot/")) {
         if (!authorized(request, env.BOT_API_KEY)) return fail("Unauthorized", 401, origin);
       } else if (url.pathname.startsWith("/admin/")) {
-        if (!authorized(request, env.ADMIN_API_KEY)) return fail("Unauthorized", 401, origin);
+        if (!await adminAuthorized(request, env.ADMIN_API_KEY)) return fail("Unauthorized", 401, origin);
       } else return fail("Not found", 404, origin);
       if (url.pathname === "/admin/settings" && request.method === "GET") {
         const rows = await env.DB.prepare("SELECT setting_key, setting_value FROM app_settings").all();
