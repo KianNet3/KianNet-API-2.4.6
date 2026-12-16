@@ -31,3 +31,6 @@ INSERT OR IGNORE INTO app_settings (setting_key, setting_value)
 VALUES
   ('free_quota_enabled', 'true'),
   ('free_quota_first_session_minutes', '40');
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_device_sessions_one_active
+  ON device_sessions(device_id) WHERE active = 1;
