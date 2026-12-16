@@ -62,3 +62,27 @@ VALUES
   ('default_free_daily_minutes', '70'),
   ('default_purchase_duration_days', '30'),
   ('price_per_minute_toman', '800');
+
+-- Mirror of migration 0002: approved purchases update quota once.
+CREATE TRIGGER IF NOT EXISTS trg_purchase_paid_apply_quota
+AFTER UPDATE OF status ON purchases
+FOR EACH ROW
+WHEN OLD.status = 'pending' AND NEW.status = 'paid'
+BEGIN
+  INSERT OR IGNORE INTO user_quotas (user_id) VALUES (NEW.user_id);
+  UPDATE user_quotas
+  SET purchased_daily_minutes = purchased_daily_minutes + NEW.minutes_per_day,
+      subscription_expires_at = strftime(
+        '%Y-%m-%dT%H:%M:%fZ',
+        julianday(
+          CASE
+            WHEN subscription_expires_at IS NOT NULL
+             AND subscription_expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+            THEN subscription_expires_at
+            ELSE strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+          END
+        ) + NEW.duration_days
+      ),
+      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  WHERE user_id = NEW.user_id;
+END;
