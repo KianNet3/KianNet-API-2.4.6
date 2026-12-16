@@ -284,8 +284,11 @@ export default {
         }
         const user = await env.DB.prepare("SELECT id FROM users WHERE telegram_id = ? AND status = 'active'").bind(telegramId).first();
         if (!user) return fail("Active user not found", 404, origin);
-        const setting = await env.DB.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'price_per_minute_toman'").first();
-        const rate = Number(setting?.setting_value ?? 800);
+        const priceKey = days === 30 ? "price_per_minute_30_days_toman" :
+          days === 60 ? "price_per_minute_60_days_toman" : "price_per_minute_toman";
+        const setting = await env.DB.prepare("SELECT setting_value FROM app_settings WHERE setting_key = ?").bind(priceKey).first();
+        const fallbackRate = days === 30 ? 1000 : days === 60 ? 1650 : 1000;
+        const rate = Number(setting?.setting_value ?? fallbackRate);
         if (!Number.isSafeInteger(rate) || rate < 0) return fail("Invalid price configuration", 500, origin);
         const price = minutes * rate;
         if (!Number.isSafeInteger(price)) return fail("Purchase price is too large", 400, origin);
