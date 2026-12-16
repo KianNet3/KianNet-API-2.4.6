@@ -237,6 +237,25 @@ export default {
         return json({ success: true, purchase: { id, minutes_per_day: minutes, duration_days: days, price_toman: price, status: "pending" } }, 201, origin);
       }
 
+      if (url.pathname === "/admin/users" && request.method === "POST") {
+        const body = await readJson(request);
+        const telegramId = String(body?.telegram_id ?? "").trim();
+        const displayName = String(body?.display_name ?? "").trim().slice(0, 160);
+        const deviceId = body?.device_id == null ? null : String(body.device_id).trim().slice(0, 160);
+        if (!/^\\d{1,32}$/.test(telegramId)) return fail("A valid telegram_id is required", 400, origin);
+        if (deviceId === "") return fail("device_id cannot be empty", 400, origin);
+        const existing = await env.DB.prepare("SELECT id FROM users WHERE telegram_id = ? OR (? IS NOT NULL AND device_id = ?)").bind(telegramId, deviceId, deviceId).first();
+        if (existing) return fail("User or device already exists", 409, origin);
+        const freeSetting = await env.DB.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'default_free_daily_minutes'").first();
+        const defaultFree = Number(freeSetting?.setting_value ?? 70);
+        if (!Number.isSafeInteger(defaultFree) || defaultFree < 0) return fail("Invalid default free quota", 500, origin);
+        const inserted = await env.DB.prepare("INSERT INTO users (telegram_id, device_id, display_name) VALUES (?, ?, ?)").bind(telegramId, deviceId, displayName || null).run();
+        const user = await env.DB.prepare("SELECT id, telegram_id, device_id, display_name, status FROM users WHERE telegram_id = ?").bind(telegramId).first();
+        await env.DB.prepare("INSERT OR IGNORE INTO user_quotas (user_id, free_daily_minutes) VALUES (?, ?)").bind(user.id, defaultFree).run();
+        await env.DB.prepare("INSERT INTO admin_audit_logs (actor, action, target_type, target_id, details) VALUES ('admin','user_created','user',?,?)").bind(String(user.id), JSON.stringify({telegram_id:telegramId,device_id})).run();
+        return json({ success: true, user }, 201, origin);
+      }
+
       if (url.pathname === "/admin/users" && request.method === "GET") {
         const result = await env.DB.prepare(`SELECT u.id, u.telegram_id, u.device_id, u.display_name, u.status,
           q.free_daily_minutes, q.purchased_daily_minutes, q.used_today_minutes, q.quota_date, q.subscription_expires_at
