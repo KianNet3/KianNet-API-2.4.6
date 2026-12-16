@@ -47,6 +47,10 @@ async function deviceContext(request, env) {
     "FROM user_quotas WHERE user_id=?"
   ).bind(device.user_id).first();
   if (!quota) return { error: "quota_not_found", status: 404 };
+  const freeSetting = await env.DB.prepare(
+    "SELECT setting_value FROM app_settings WHERE setting_key='free_quota_enabled'"
+  ).first();
+  if (freeSetting?.setting_value === "false") quota.free_daily_minutes = 0;
   return { id, userId: device.user_id, quota };
 }
 async function resetDailyQuota(env, userId, quota, today) {
