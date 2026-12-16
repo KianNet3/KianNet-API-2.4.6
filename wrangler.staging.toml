@@ -1,0 +1,9 @@
+name = "kiannet-api-staging"
+main = "src/index.js"
+compatibility_date = "2026-12-16"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "kian-net-staging"
+database_id = "288e8258-114f-4046-a686-97537e4c606b"
+migrations_dir = "migrations"
