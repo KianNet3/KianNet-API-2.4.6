@@ -1,3 +1,5 @@
+import { handleDeviceApi } from "./device-api.js";
+
 const PANEL_ORIGIN = "https://kiannet3.github.io";
 
 function corsHeaders(origin) {
@@ -108,6 +110,10 @@ export default {
           message: config.app_update_message || "نسخه جدید KianNet منتشر شده است. لطفاً برنامه را به‌روزرسانی کنید.",
           download_url: config.app_download_url || null
         }, allowed ? 200 : 426, origin);
+      }
+
+      if (url.pathname.startsWith("/v1/")) {
+        return await handleDeviceApi(request, env, origin);
       }
 
       if (url.pathname === "/bot/settings" && request.method === "GET") {
