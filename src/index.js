@@ -158,6 +158,46 @@ export default {
       }
 
 
+      if (url.pathname === "/admin/ads" && request.method === "GET") {
+        const rows = await env.DB.prepare("SELECT setting_key, setting_value FROM app_settings WHERE setting_key IN ('ads_home_enabled','ads_interstitial_enabled','ads_items')").all();
+        const settings = Object.fromEntries((rows.results || []).map(row => [row.setting_key, row.setting_value]));
+        let items = [];
+        try { items = JSON.parse(settings.ads_items || "[]"); } catch { items = []; }
+        return json({ success: true, ads: { home_enabled: settings.ads_home_enabled === "true", interstitial_enabled: settings.ads_interstitial_enabled === "true", items } }, 200, origin);
+      }
+
+      if (url.pathname === "/admin/ads" && request.method === "PATCH") {
+        const body = await readJson(request);
+        if (!body || (body.home_enabled !== undefined && typeof body.home_enabled !== "boolean") ||
+            (body.interstitial_enabled !== undefined && typeof body.interstitial_enabled !== "boolean") ||
+            (body.items !== undefined && (!Array.isArray(body.items) || body.items.length > 50 ||
+              body.items.some(item => !item || typeof item.title !== "string" || item.title.length > 120 ||
+                typeof item.image_url !== "string" || item.image_url.length > 1000 ||
+                (item.image_url && !/^https:\\/\\//i.test(item.image_url)) ||
+                typeof item.target_url !== "string" || item.target_url.length > 1000 ||
+                (item.target_url && !/^https:\\/\\//i.test(item.target_url)) ||
+                typeof item.enabled !== "boolean())))) return fail("Invalid ads settings", 400, origin);
+        const updates = [];
+        if (body.home_enabled !== undefined) updates.push(["ads_home_enabled", String(body.home_enabled)]);
+        if (body.interstitial_enabled !== undefined) updates.push(["ads_interstitial_enabled", String(body.interstitial_enabled)]);
+        if (body.items !== undefined) updates.push(["ads_items", JSON.stringify(body.items)]);
+        if (!updates.length) return fail("No ad settings provided", 400, origin);
+        for (const [key, value] of updates) await env.DB.prepare("INSERT INTO app_settings (setting_key, setting_value, updated_at) VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) ON CONFLICT(setting_key) DO UPDATE SET setting_value=excluded.setting_value, updated_at=excluded.updated_at").bind(key, value).run();
+        await env.DB.prepare("INSERT INTO admin_audit_logs (actor, action, target_type, details) VALUES ('admin','ads_updated','app_settings',?)").bind(JSON.stringify(updates)).run();
+        return json({ success: true, updated: updates.map(row => row[0]) }, 200, origin);
+      }
+
+      const userStatusMatch = url.pathname.match(/^\\/admin\\/users\\/(\\d+)\\/status$/);
+      if (userStatusMatch && request.method === "PATCH") {
+        const body = await readJson(request);
+        if (!["active", "blocked"].includes(body?.status)) return fail("Status must be active or blocked", 400, origin);
+        const userId = Number(userStatusMatch[1]);
+        const result = await env.DB.prepare("UPDATE users SET status=?, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?").bind(body.status, userId).run();
+        if (result.meta?.changes !== 1) return fail("User not found", 404, origin);
+        await env.DB.prepare("INSERT INTO admin_audit_logs (actor, action, target_type, target_id, details) VALUES ('admin','user_status_changed','user',?,?)").bind(String(userId), JSON.stringify({status:body.status})).run();
+        return json({ success: true, user_id: userId, status: body.status }, 200, origin);
+      }
+
       if (url.pathname === "/bot/users/upsert" && request.method === "POST") {
         const body = await readJson(request);
         const telegramId = String(body?.telegram_id ?? "").trim();
