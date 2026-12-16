@@ -35,7 +35,10 @@ jobs:
           VALUES ('test-purchase-1', 1, 25, 30, 20000);
           UPDATE purchases SET status = 'paid' WHERE id = 'test-purchase-1';
           UPDATE purchases SET status = 'paid' WHERE id = 'test-purchase-1';
+          INSERT INTO subscription_plans (id, name, minutes_per_day, duration_days, price_toman)
+          VALUES ('plan-test-1', 'Test plan', 30, 30, 15000);
           SQL
           test "$(sqlite3 "$DB_FILE" 'SELECT purchased_daily_minutes FROM user_quotas WHERE user_id = 1;')" = "25"
+          test "$(sqlite3 "$DB_FILE" "SELECT COUNT(*) FROM subscription_plans WHERE id = 'plan-test-1' AND enabled = 1;")" = "1"
           test "$(sqlite3 "$DB_FILE" "SELECT setting_value FROM app_settings WHERE setting_key = 'minimum_supported_app_version';")" = "2.4.5"
           test "$(sqlite3 "$DB_FILE" "SELECT setting_value FROM app_settings WHERE setting_key = 'default_free_daily_minutes';")" = "70"
