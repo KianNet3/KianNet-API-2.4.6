@@ -129,6 +129,10 @@ async function snapshot(env, ctx, origin, nowMs = Date.now()) {
 
 export async function handleDeviceApi(request, env, origin = null) {
   const url = new URL(request.url);
+  const appVersionCode = Number(request.headers.get("X-KianNet-Version-Code") || 0);
+  if (!Number.isInteger(appVersionCode) || appVersionCode < 768) {
+    return error("app_update_required", 426, origin);
+  }
   if (url.pathname === "/v1/bootstrap" && request.method === "GET") {
     const rows = await env.DB.prepare("SELECT setting_key, setting_value FROM app_settings").all();
     const settings = Object.fromEntries((rows.results || []).map(row => [row.setting_key, row.setting_value]));
