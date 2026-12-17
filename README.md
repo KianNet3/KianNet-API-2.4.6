@@ -25,14 +25,14 @@ Example request:
 ```json
 {
   "latest_app_version": "2.4.6",
-  "minimum_supported_app_version": "2.4.5",
+  "minimum_supported_app_version": "2.4.6",
   "app_update_message": "نسخه جدید منتشر شده است.",
   "app_download_url": "https://example.com/app.apk",
   "default_free_daily_minutes": 70
 }
 ```
 
-Set `minimum_supported_app_version` to `2.4.6` only after release cutover. The panel can also set `default_free_daily_minutes`. By default, changing this value affects new quota rows only. Existing users are changed only when `apply_to_existing: true` is explicitly included in the same PATCH request.
+The minimum supported app version is enforced at `2.4.6` or higher. The panel controls service enablement, maintenance/block state, free quota and first-session split, config refresh interval, app version/update policy, advertisements, announcements, and dedicated-connection minute prices. By default, changing `default_free_daily_minutes` affects new quota rows only. Existing users are changed only when `apply_to_existing: true` is explicitly included in the same PATCH request.
 
 ## Bot settings
 
@@ -60,4 +60,4 @@ Set `minimum_supported_app_version` to `2.4.6` only after release cutover. The p
 | POST | `/admin/purchases/:id/approve` | Admin |
 | POST | `/admin/purchases/:id/reject` | Admin |
 
-The API branch now supports admin-created users, quota and expiry edits, blocking/unblocking, purchase approval/rejection, app version settings and ad configuration. Dedicated device enrollment/authentication, an app usage/remaining-time API, a configurable subscription-plan catalog, and full Telegram bot integration remain unfinished. The ads migration and all branch changes are still pending review and are not deployed to production.
+The integration branch now exposes the central app policy through `/v1/bootstrap`, including service status, maintenance/blocking, quota, first-session minutes, configuration refresh, version enforcement, advertisements, and announcements. Device registration, status, start, heartbeat, and stop routes are available to the Android app. Admin routes support users, quota/expiry, blocking, purchases, plans, ads, settings, and audit history. Telegram bot integration remains a separate follow-up. These changes are on a review branch and are not deployed to production.
