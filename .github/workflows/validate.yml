@@ -3,9 +3,9 @@ name: Validate API
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, full-2.4-admin-functional]
   push:
-    branches: [main, api-version-and-global-settings, device-quota-engineering]
+    branches: [main, api-version-and-global-settings, device-quota-engineering, kian-panel-full-control-246]
 
 jobs:
   syntax-and-migrations:
