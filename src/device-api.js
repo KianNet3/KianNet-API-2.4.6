@@ -84,7 +84,7 @@ function quotaNumbers(quota, nowMs) {
 }
 async function activeSession(env, deviceId) {
   return env.DB.prepare(
-    "SELECT session_id, last_heartbeat_ms, quota_date FROM device_sessions WHERE device_id=? AND active=1 ORDER BY started_at_ms DESC LIMIT 1"
+    "SELECT session_id, started_at_ms, last_heartbeat_ms, session_limit_ms, quota_date FROM device_sessions WHERE device_id=? AND active=1 ORDER BY started_at_ms DESC LIMIT 1"
   ).bind(deviceId).first();
 }
 async function settle(env, ctx, nowMs) {
@@ -97,7 +97,11 @@ async function settle(env, ctx, nowMs) {
       .bind(today, nowMs, session.session_id).run();
     return { quota, active: true, limitReached: false };
   }
-  const elapsed = Math.max(0, nowMs - Number(session.last_heartbeat_ms || nowMs));
+  const elapsedSinceHeartbeat = Math.max(0, nowMs - Number(session.last_heartbeat_ms || nowMs));
+  const sessionLimit = Math.max(0, Number(session.session_limit_ms || 0));
+  const elapsedBeforeHeartbeat = Math.max(0, Number(session.last_heartbeat_ms || nowMs) - Number(session.started_at_ms || nowMs));
+  const sessionTimeRemaining = sessionLimit > 0 ? Math.max(0, sessionLimit - elapsedBeforeHeartbeat) : elapsedSinceHeartbeat;
+  const elapsed = Math.min(elapsedSinceHeartbeat, sessionTimeRemaining);
   const nums = quotaNumbers(quota, nowMs);
   const freeCharge = Math.min(elapsed, nums.freeRemainingMs);
   const paidCharge = Math.min(Math.max(0, elapsed - freeCharge), nums.paidRemainingMs);
@@ -108,7 +112,8 @@ async function settle(env, ctx, nowMs) {
     "UPDATE user_quotas SET free_used_ms=?, purchased_used_ms=?, used_today_minutes=?, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE user_id=?"
   ).bind(newFreeUsed, newPaidUsed, usedMinutes, ctx.userId).run();
   const remaining = Math.max(0, nums.remainingMs - freeCharge - paidCharge);
-  const reached = remaining <= 0;
+  const sessionLimitReached = sessionLimit > 0 && nowMs - Number(session.started_at_ms || nowMs) >= sessionLimit;
+  const reached = remaining <= 0 || sessionLimitReached;
   await env.DB.prepare(
     "UPDATE device_sessions SET last_heartbeat_ms=?, active=? WHERE session_id=?"
   ).bind(nowMs, reached ? 0 : 1, session.session_id).run();
@@ -220,9 +225,16 @@ export async function handleDeviceApi(request, env, origin = null) {
     const numbers = quotaNumbers(settled.quota, now);
     if (settled.active) return reply({ success: true, started: true, active: true, remainingMs: numbers.remainingMs, totalMs: numbers.totalMs }, 200, origin);
     if (numbers.remainingMs <= 0) return error("daily_quota_exhausted", 403, origin);
+    let sessionLimitMs = numbers.remainingMs;
+    if (numbers.freeRemainingMs > 0 && numbers.paidRemainingMs <= 0) {
+      const firstSetting = await env.DB.prepare("SELECT setting_value FROM app_settings WHERE setting_key='free_quota_first_session_minutes'").first();
+      const firstLimitMs = Math.max(1, Number(firstSetting?.setting_value ?? 40)) * 60000;
+      const firstRemainingMs = Math.max(0, firstLimitMs - Number(settled.quota.free_used_ms || 0));
+      if (firstRemainingMs > 0) sessionLimitMs = Math.min(sessionLimitMs, firstRemainingMs);
+    }
     await env.DB.prepare(
-      "INSERT INTO device_sessions (session_id, device_id, started_at_ms, last_heartbeat_ms, quota_date, active) VALUES (?, ?, ?, ?, ?, 1)"
-    ).bind(crypto.randomUUID(), ctx.id, now, now, tehranDate(new Date(now))).run();
+      "INSERT INTO device_sessions (session_id, device_id, started_at_ms, last_heartbeat_ms, session_limit_ms, quota_date, active) VALUES (?, ?, ?, ?, ?, ?, 1)"
+    ).bind(crypto.randomUUID(), ctx.id, now, now, sessionLimitMs, tehranDate(new Date(now))).run();
     return reply({ success: true, started: true, active: true, remainingMs: numbers.remainingMs, totalMs: numbers.totalMs }, 200, origin);
   }
   if (url.pathname === "/v1/heartbeat" && request.method === "POST") {
