@@ -133,20 +133,25 @@ export async function handleDeviceApi(request, env, origin = null) {
     const rows = await env.DB.prepare("SELECT setting_key, setting_value FROM app_settings").all();
     const settings = Object.fromEntries((rows.results || []).map(row => [row.setting_key, row.setting_value]));
     return reply({
-      success: true, enabled: settings.service_enabled !== "false",
+      success: true,
+      enabled: settings.service_enabled !== "false" && settings.blocked !== "true",
       maintenance: settings.maintenance_enabled === "true",
       freeQuotaEnabled: settings.free_quota_enabled !== "false",
-      freeQuotaTotalMinutes: Number(settings.default_free_daily_minutes || 70),
-      freeQuotaFirstSessionMinutes: Number(settings.free_quota_first_session_minutes || 40),
+      freeQuotaTotalMinutes: Number(settings.default_free_daily_minutes ?? 70),
+      freeQuotaFirstSessionMinutes: Number(settings.free_quota_first_session_minutes ?? 40),
+      freeConfigRefreshMinutes: Number(settings.free_config_refresh_minutes ?? 30),
       targetVersionName: settings.latest_app_version || "2.4.6",
       minimumVersion: settings.minimum_supported_app_version || "2.4.5",
-      forceUpdate: false,
+      forceUpdate: settings.force_update === "true",
       message: settings.maintenance_message || "",
       announcementEnabled: settings.announcement_enabled === "true",
       announcementTitle: settings.announcement_title || "",
       announcementText: settings.announcement_text || "",
       adEnabled: settings.ads_home_enabled === "true",
-      adTitle: "KianNet", adText: "", adImageUrl: "", adPlacement: "home",
+      adTitle: settings.ad_title || "KianNet",
+      adText: settings.ad_text || "",
+      adImageUrl: settings.ad_image_url || "",
+      adPlacement: "home",
       serverTime: Date.now()
     }, 200, origin);
   }

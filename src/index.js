@@ -96,14 +96,15 @@ export default {
       if (url.pathname === "/app/version-check" && request.method === "GET") {
         const suppliedVersion = url.searchParams.get("version") || "";
         const settings = await env.DB.prepare(
-          "SELECT setting_key, setting_value FROM app_settings WHERE setting_key IN ('latest_app_version','minimum_supported_app_version','app_update_message','app_download_url')"
+          "SELECT setting_key, setting_value FROM app_settings WHERE setting_key IN ('latest_app_version','minimum_supported_app_version','app_update_message','app_download_url','force_update')"
         ).all();
         const config = Object.fromEntries((settings.results || []).map(row => [row.setting_key, row.setting_value]));
         const latest = config.latest_app_version || "2.4.6";
         const minimum = config.minimum_supported_app_version || "2.4.5";
         const comparison = compareVersions(suppliedVersion, minimum);
         if (comparison === null) return fail("A valid app version is required", 400, origin);
-        const allowed = comparison >= 0;
+        const forced = config.force_update === "true";
+        const allowed = comparison >= 0 && !forced;
         return json({
           success: true, allowed, force_update: !allowed,
           current_version: latest, minimum_supported_version: minimum,
@@ -192,13 +193,27 @@ export default {
       if (url.pathname === "/admin/settings" && request.method === "PATCH") {
         const body = await readJson(request);
         const allowedKeys = {
-          default_free_daily_minutes: value => Number.isSafeInteger(value) && value >= 0 && value <= 1000000,
+          default_free_daily_minutes: value => Number.isSafeInteger(value) && value >= 0 && value <= 1440,
           free_quota_enabled: value => typeof value === "boolean",
           free_quota_first_session_minutes: value => Number.isSafeInteger(value) && value >= 1 && value <= 1440,
+          free_config_refresh_minutes: value => Number.isSafeInteger(value) && value >= 5 && value <= 360,
+          service_enabled: value => typeof value === "boolean",
+          blocked: value => typeof value === "boolean",
+          maintenance_enabled: value => typeof value === "boolean",
+          maintenance_message: value => typeof value === "string" && value.length <= 500,
+          announcement_enabled: value => typeof value === "boolean",
+          announcement_title: value => typeof value === "string" && value.length <= 120,
+          announcement_text: value => typeof value === "string" && value.length <= 1000,
+          ad_title: value => typeof value === "string" && value.length <= 120,
+          ad_text: value => typeof value === "string" && value.length <= 1000,
+          ad_image_url: value => typeof value === "string" && value.length <= 1000 && (value === "" || /^https:\/\//i.test(value)),
+          ad_duration_seconds: value => Number.isSafeInteger(value) && value >= 1 && value <= 60,
+          ad_repeat_minutes: value => Number.isSafeInteger(value) && value >= 1 && value <= 1440,
           price_per_minute_30_days_toman: value => Number.isSafeInteger(value) && value >= 0 && value <= 100000000,
           price_per_minute_60_days_toman: value => Number.isSafeInteger(value) && value >= 0 && value <= 100000000,
           latest_app_version: value => typeof value === "string" && versionParts(value) !== null,
           minimum_supported_app_version: value => typeof value === "string" && versionParts(value) !== null,
+          force_update: value => typeof value === "boolean",
           app_update_message: value => typeof value === "string" && value.length <= 500,
           app_download_url: value => typeof value === "string" && value.length <= 1000 && (value === "" || /^https:\/\//i.test(value))
         };
