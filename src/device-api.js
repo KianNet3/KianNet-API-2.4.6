@@ -166,6 +166,7 @@ export async function handleDeviceApi(request, env, origin = null) {
       adTitle: settings.ad_title || firstAd.title || "KianNet",
       adText: settings.ad_text || firstAd.title || "",
       adImageUrl: settings.ad_image_url || firstAd.image_url || "",
+      adTargetUrl: firstAd.target_url || "",
       adDurationSeconds: number("ad_duration_seconds", 8, 1, 60),
       adRepeatMinutes: number("ad_repeat_minutes", 60, 1, 1440),
       adPlacement: "home",
