@@ -96,7 +96,7 @@ export default {
       if (url.pathname === "/app/version-check" && request.method === "GET") {
         const suppliedVersion = url.searchParams.get("version") || "";
         const settings = await env.DB.prepare(
-          "SELECT setting_key, setting_value FROM app_settings WHERE setting_key IN ('latest_app_version','minimum_supported_app_version','app_update_message','app_download_url')"
+          "SELECT setting_key, setting_value FROM app_settings WHERE setting_key IN ('latest_app_version','minimum_supported_app_version','app_update_message','app_download_url','force_update')"
         ).all();
         const config = Object.fromEntries((settings.results || []).map(row => [row.setting_key, row.setting_value]));
         const latest = config.latest_app_version || "2.4.6";
