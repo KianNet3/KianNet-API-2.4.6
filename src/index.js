@@ -282,13 +282,22 @@ export default {
         const body = await readJson(request);
         const telegramId = String(body?.telegram_id ?? "").trim();
         if (!/^\d{1,32}$/.test(telegramId)) return fail("A valid telegram_id is required", 400, origin);
-        const deviceId = body?.device_id == null ? null : String(body.device_id).trim().slice(0, 160);
+        const deviceId = body?.device_id == null ? null : String(body.device_id).trim();
+        if (deviceId && !/^kn246_[a-f0-9]{32}$/.test(deviceId)) return fail("Invalid app_user_id/device_id", 400, origin);
         const displayName = body?.display_name == null ? null : String(body.display_name).trim().slice(0, 160);
-        await env.DB.prepare(`INSERT INTO users (telegram_id, device_id, display_name) VALUES (?, ?, ?)
-          ON CONFLICT(telegram_id) DO UPDATE SET
-          device_id = COALESCE(excluded.device_id, users.device_id),
-          display_name = COALESCE(excluded.display_name, users.display_name),
-          updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`).bind(telegramId, deviceId || null, displayName || null).run();
+        const byTelegram = await env.DB.prepare("SELECT id, telegram_id, device_id FROM users WHERE telegram_id = ?").bind(telegramId).first();
+        const byDevice = deviceId ? await env.DB.prepare("SELECT id, telegram_id, device_id FROM users WHERE device_id = ?").bind(deviceId).first() : null;
+        if (byDevice?.telegram_id && byDevice.telegram_id !== telegramId) return fail("App account is already linked to another Telegram account", 409, origin);
+        if (byTelegram?.device_id && deviceId && byTelegram.device_id !== deviceId) return fail("Telegram account is already linked to a different app account", 409, origin);
+        if (byTelegram && byDevice && byTelegram.id !== byDevice.id) return fail("Telegram account and app account belong to different users", 409, origin);
+        const userId = byTelegram?.id ?? byDevice?.id;
+        if (userId) {
+          await env.DB.prepare("UPDATE users SET telegram_id = ?, device_id = COALESCE(?, device_id), display_name = COALESCE(?, display_name), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?")
+            .bind(telegramId, deviceId, displayName, userId).run();
+        } else {
+          await env.DB.prepare("INSERT INTO users (telegram_id, device_id, display_name) VALUES (?, ?, ?)")
+            .bind(telegramId, deviceId, displayName).run();
+        }
         const user = await env.DB.prepare("SELECT id, telegram_id, device_id, display_name, status FROM users WHERE telegram_id = ?").bind(telegramId).first();
         const freeSetting = await env.DB.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'default_free_daily_minutes'").first();
         const defaultFree = Number(freeSetting?.setting_value ?? 70);
@@ -299,14 +308,17 @@ export default {
       if (url.pathname === "/bot/purchases" && request.method === "POST") {
         const body = await readJson(request);
         const telegramId = String(body?.telegram_id ?? "").trim();
+        const appUserId = body?.app_user_id == null ? null : String(body.app_user_id).trim();
         const minutes = Number(body?.minutes_per_day);
         const days = Number(body?.duration_days ?? 30);
         if (!/^\d{1,32}$/.test(telegramId) || !Number.isSafeInteger(minutes) || minutes < 1 || minutes > 1000000 ||
             !Number.isSafeInteger(days) || days < 1 || days > 3650) {
           return fail("Valid telegram_id, minutes_per_day and duration_days are required", 400, origin);
         }
-        const user = await env.DB.prepare("SELECT id FROM users WHERE telegram_id = ? AND status = 'active'").bind(telegramId).first();
+        if (appUserId && !/^kn246_[a-f0-9]{32}$/.test(appUserId)) return fail("Invalid app_user_id", 400, origin);
+        const user = await env.DB.prepare("SELECT id, device_id FROM users WHERE telegram_id = ? AND status = 'active'").bind(telegramId).first();
         if (!user) return fail("Active user not found", 404, origin);
+        if (appUserId && user.device_id !== appUserId) return fail("app_user_id is not linked to this Telegram account", 409, origin);
         const priceKey = days === 30 ? "price_per_minute_30_days_toman" :
           days === 60 ? "price_per_minute_60_days_toman" : "price_per_minute_toman";
         const setting = await env.DB.prepare("SELECT setting_value FROM app_settings WHERE setting_key = ?").bind(priceKey).first();
@@ -318,6 +330,20 @@ export default {
         const id = crypto.randomUUID();
         await env.DB.prepare("INSERT INTO purchases (id, user_id, minutes_per_day, duration_days, price_toman) VALUES (?, ?, ?, ?, ?)").bind(id, user.id, minutes, days, price).run();
         return json({ success: true, purchase: { id, minutes_per_day: minutes, duration_days: days, price_toman: price, status: "pending" } }, 201, origin);
+      }
+
+      const botApproveMatch = url.pathname.match(/^\/bot\/purchases\/([a-f0-9-]+)\/approve$/i);
+      if (botApproveMatch && request.method === "POST") {
+        const purchaseId = botApproveMatch[1];
+        const result = await env.DB.prepare("UPDATE purchases SET status = 'paid', paid_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND status = 'pending'").bind(purchaseId).run();
+        if (result.meta?.changes === 1) {
+          await env.DB.prepare("INSERT INTO admin_audit_logs (actor, action, target_type, target_id, details) VALUES ('telegram_bot','purchase_approved','purchase',?,NULL)").bind(purchaseId).run();
+          return json({ success: true, purchase_id: purchaseId, status: "paid", applied: true }, 200, origin);
+        }
+        const existing = await env.DB.prepare("SELECT status FROM purchases WHERE id = ?").bind(purchaseId).first();
+        if (!existing) return fail("Purchase not found", 404, origin);
+        if (existing.status === "paid") return json({ success: true, purchase_id: purchaseId, status: "paid", applied: false, already_approved: true }, 200, origin);
+        return fail("Purchase is not pending", 409, origin);
       }
 
       if (url.pathname === "/admin/users" && request.method === "POST") {
