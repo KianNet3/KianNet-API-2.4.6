@@ -140,14 +140,16 @@ export async function handleDeviceApi(request, env, origin = null) {
     try { adItems = JSON.parse(settings.ads_items || "[]"); } catch { adItems = []; }
     const firstAd = adItems.find(item => item && item.enabled) || {};
     const number = (key, fallback, min, max) => Math.max(min, Math.min(max, Number.isFinite(Number(settings[key])) ? Math.trunc(Number(settings[key])) : fallback));
+    const freeQuotaTotalMinutes = number("default_free_daily_minutes", 70, 0, 1440);
+    const freeQuotaFirstSessionMinutes = Math.min(number("free_quota_first_session_minutes", 40, 1, 1440), Math.max(1, freeQuotaTotalMinutes - 1));
     return reply({
       success: true,
       enabled: settings.service_enabled !== "false",
       maintenance: settings.maintenance_enabled === "true",
       blocked: settings.blocked === "true",
       freeQuotaEnabled: settings.free_quota_enabled !== "false",
-      freeQuotaTotalMinutes: number("default_free_daily_minutes", 70, 0, 1440),
-      freeQuotaFirstSessionMinutes: number("free_quota_first_session_minutes", 40, 1, 1440),
+      freeQuotaTotalMinutes,
+      freeQuotaFirstSessionMinutes,
       freeConfigRefreshMinutes: number("free_config_refresh_minutes", 30, 5, 360),
       targetVersionName: settings.latest_app_version || "2.4.6",
       minimumVersion: !settings.minimum_supported_app_version || settings.minimum_supported_app_version === "2.4.5" ? "2.4.6" : settings.minimum_supported_app_version,
