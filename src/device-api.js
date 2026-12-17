@@ -146,7 +146,7 @@ export async function handleDeviceApi(request, env, origin = null) {
       freeQuotaFirstSessionMinutes: number("free_quota_first_session_minutes", 40, 1, 1440),
       freeConfigRefreshMinutes: number("free_config_refresh_minutes", 30, 5, 360),
       targetVersionName: settings.latest_app_version || "2.4.6",
-      minimumVersion: settings.minimum_supported_app_version || "2.4.6",
+      minimumVersion: !settings.minimum_supported_app_version || settings.minimum_supported_app_version === "2.4.5" ? "2.4.6" : settings.minimum_supported_app_version,
       forceUpdate: settings.force_update === "true",
       updateUrl: settings.app_download_url || "https://t.me/kian_Net1",
       message: settings.maintenance_message || settings.app_update_message || "",
