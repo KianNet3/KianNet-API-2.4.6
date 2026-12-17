@@ -100,7 +100,8 @@ export default {
         ).all();
         const config = Object.fromEntries((settings.results || []).map(row => [row.setting_key, row.setting_value]));
         const latest = config.latest_app_version || "2.4.6";
-        const minimum = config.minimum_supported_app_version || "2.4.6";
+        const configuredMinimum = config.minimum_supported_app_version || "2.4.6";
+        const minimum = compareVersions(configuredMinimum, "2.4.6") < 0 ? "2.4.6" : configuredMinimum;
         const comparison = compareVersions(suppliedVersion, minimum);
         if (comparison === null) return fail("A valid app version is required", 400, origin);
         const forceUpdate = config.force_update === "true";
