@@ -90,7 +90,7 @@ export default {
     try {
       if (url.pathname === "/health" && request.method === "GET") {
         const check = await env.DB.prepare("SELECT 1 AS ok").first();
-        return json({ success: true, service: "KianNet Central API", version: "1.1.0", database: check?.ok === 1 ? "connected" : "error" }, 200, origin);
+        return json({ success: true, service: "KianNet Central API", version: "1.1.0", database: check?.ok === 1 ? "connected" : "error", adminAuthConfigured: typeof env.ADMIN_API_KEY === "string" && env.ADMIN_API_KEY.length >= 16 }, 200, origin);
       }
 
       if (url.pathname === "/app/version-check" && request.method === "GET") {
