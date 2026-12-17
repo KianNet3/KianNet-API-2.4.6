@@ -132,21 +132,35 @@ export async function handleDeviceApi(request, env, origin = null) {
   if (url.pathname === "/v1/bootstrap" && request.method === "GET") {
     const rows = await env.DB.prepare("SELECT setting_key, setting_value FROM app_settings").all();
     const settings = Object.fromEntries((rows.results || []).map(row => [row.setting_key, row.setting_value]));
+    let adItems = [];
+    try { adItems = JSON.parse(settings.ads_items || "[]"); } catch { adItems = []; }
+    const firstAd = adItems.find(item => item && item.enabled) || {};
+    const number = (key, fallback, min, max) => Math.max(min, Math.min(max, Number.isFinite(Number(settings[key])) ? Math.trunc(Number(settings[key])) : fallback));
     return reply({
-      success: true, enabled: settings.service_enabled !== "false",
+      success: true,
+      enabled: settings.service_enabled !== "false",
       maintenance: settings.maintenance_enabled === "true",
+      blocked: settings.blocked === "true",
       freeQuotaEnabled: settings.free_quota_enabled !== "false",
-      freeQuotaTotalMinutes: Number(settings.default_free_daily_minutes || 70),
-      freeQuotaFirstSessionMinutes: Number(settings.free_quota_first_session_minutes || 40),
+      freeQuotaTotalMinutes: number("default_free_daily_minutes", 70, 0, 1440),
+      freeQuotaFirstSessionMinutes: number("free_quota_first_session_minutes", 40, 1, 1440),
+      freeConfigRefreshMinutes: number("free_config_refresh_minutes", 30, 5, 360),
       targetVersionName: settings.latest_app_version || "2.4.6",
-      minimumVersion: settings.minimum_supported_app_version || "2.4.5",
-      forceUpdate: false,
-      message: settings.maintenance_message || "",
+      minimumVersion: settings.minimum_supported_app_version || "2.4.6",
+      forceUpdate: settings.force_update === "true",
+      updateUrl: settings.app_download_url || "https://t.me/kian_Net1",
+      message: settings.maintenance_message || settings.app_update_message || "",
       announcementEnabled: settings.announcement_enabled === "true",
       announcementTitle: settings.announcement_title || "",
       announcementText: settings.announcement_text || "",
+      announcementUpdatedAt: settings.announcement_updated_at || "",
       adEnabled: settings.ads_home_enabled === "true",
-      adTitle: "KianNet", adText: "", adImageUrl: "", adPlacement: "home",
+      adTitle: settings.ad_title || firstAd.title || "KianNet",
+      adText: settings.ad_text || firstAd.title || "",
+      adImageUrl: settings.ad_image_url || firstAd.image_url || "",
+      adDurationSeconds: number("ad_duration_seconds", 8, 1, 60),
+      adRepeatMinutes: number("ad_repeat_minutes", 60, 1, 1440),
+      adPlacement: "home",
       serverTime: Date.now()
     }, 200, origin);
   }
