@@ -31,3 +31,11 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: wrangler deploy --config=wrangler.staging.toml
+      - name: Verify deployed API for Admin 2.4 and Android 2.4.6
+        env:
+          API_BASE: https://kiannet-api-staging.kian-shirvani-88.workers.dev
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error "$API_BASE/health" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const x=JSON.parse(s);if(!x.success||x.database!=="connected")process.exit(1);console.log("API health and D1 connection: OK")})'
+          curl --fail --silent --show-error -H "X-KianNet-Version-Code: 768" "$API_BASE/v1/bootstrap" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const x=JSON.parse(s);if(!x.success||x.minimumVersion!=="2.4.6"||typeof x.freeQuotaTotalMinutes!=="number")process.exit(1);console.log("Android 2.4.6 bootstrap policy: OK")})'
+          curl --fail --silent --show-error "$API_BASE/app/version-check?version=2.4.6" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const x=JSON.parse(s);if(!x.success||!x.allowed)process.exit(1);console.log("Version gate 2.4.6: OK")})'
