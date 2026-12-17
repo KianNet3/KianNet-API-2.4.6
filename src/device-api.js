@@ -228,7 +228,12 @@ export async function handleDeviceApi(request, env, origin = null) {
     let sessionLimitMs = numbers.remainingMs;
     if (numbers.freeRemainingMs > 0 && numbers.paidRemainingMs <= 0) {
       const firstSetting = await env.DB.prepare("SELECT setting_value FROM app_settings WHERE setting_key='free_quota_first_session_minutes'").first();
-      const firstLimitMs = Math.max(1, Number(firstSetting?.setting_value ?? 40)) * 60000;
+      const dailyFreeMinutes = Math.max(0, Number(settled.quota.free_daily_minutes || 0));
+      const firstMinutes = Math.min(
+        Math.max(1, Number(firstSetting?.setting_value ?? 40)),
+        Math.max(1, dailyFreeMinutes - 1)
+      );
+      const firstLimitMs = firstMinutes * 60000;
       const firstRemainingMs = Math.max(0, firstLimitMs - Number(settled.quota.free_used_ms || 0));
       if (firstRemainingMs > 0) sessionLimitMs = Math.min(sessionLimitMs, firstRemainingMs);
     }
