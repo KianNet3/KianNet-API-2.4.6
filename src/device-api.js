@@ -62,9 +62,9 @@ async function deviceContext(request, env) {
 async function resetDailyQuota(env, userId, quota, today) {
   if (quota.quota_date === today) return quota;
   await env.DB.prepare(
-    "UPDATE user_quotas SET quota_date=?, used_today_minutes=0, free_used_ms=0, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE user_id=?"
+    "UPDATE user_quotas SET quota_date=?, used_today_minutes=0, free_used_ms=0, purchased_used_ms=0, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE user_id=?"
   ).bind(today, userId).run();
-  return { ...quota, quota_date: today, free_used_ms: 0 };
+  return { ...quota, quota_date: today, free_used_ms: 0, purchased_used_ms: 0 };
 }
 function quotaNumbers(quota, nowMs) {
   const freeTotal = Math.max(0, Number(quota.free_daily_minutes || 0)) * 60000;
