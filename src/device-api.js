@@ -199,6 +199,12 @@ export async function handleDeviceApi(request, env, origin = null) {
   if (ctx.error) return error(ctx.error, ctx.status, origin);
   if (url.pathname === "/v1/status" && request.method === "GET") return snapshot(env, ctx, origin);
   if (url.pathname === "/v1/start" && request.method === "POST") {
+    const policyRows = await env.DB.prepare("SELECT setting_key, setting_value FROM app_settings WHERE setting_key IN ('service_enabled', 'maintenance_enabled', 'blocked', 'maintenance_message')").all();
+    const policy = Object.fromEntries((policyRows.results || []).map(row => [row.setting_key, row.setting_value]));
+    const policyMessage = policy.maintenance_message || "سرویس KianNet موقتاً در دسترس نیست";
+    if (policy.blocked === "true") return error(policyMessage, 403, origin);
+    if (policy.maintenance_enabled === "true") return error(policyMessage, 503, origin);
+    if (policy.service_enabled === "false") return error(policyMessage, 503, origin);
     const now = Date.now();
     const settled = await settle(env, ctx, now);
     const numbers = quotaNumbers(settled.quota, now);
