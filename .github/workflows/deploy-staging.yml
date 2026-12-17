@@ -36,6 +36,9 @@ jobs:
           API_BASE: https://kiannet-api-staging.kian-shirvani-88.workers.dev
         run: |
           set -euo pipefail
-          curl --fail --silent --show-error "$API_BASE/health" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const x=JSON.parse(s);if(!x.success||x.database!=="connected"||!x.adminAuthConfigured)process.exit(1);console.log("API, D1 and Admin authentication readiness: OK")})'
-          curl --fail --silent --show-error -H "X-KianNet-Version-Code: 768" "$API_BASE/v1/bootstrap" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const x=JSON.parse(s);if(!x.success||x.minimumVersion!=="2.4.6"||typeof x.freeQuotaTotalMinutes!=="number")process.exit(1);console.log("Android 2.4.6 bootstrap policy: OK")})'
-          curl --fail --silent --show-error "$API_BASE/app/version-check?version=2.4.6" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const x=JSON.parse(s);if(!x.success||!x.allowed)process.exit(1);console.log("Version gate 2.4.6: OK")})'
+          HEALTH="$(curl --fail --silent --show-error "$API_BASE/health")"
+          echo "$HEALTH" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const x=JSON.parse(s);console.log(JSON.stringify({health:x.success,database:x.database,adminAuthConfigured:x.adminAuthConfigured}));if(!x.success||x.database!=="connected"||!x.adminAuthConfigured)process.exit(1)})'
+          BOOTSTRAP="$(curl --fail --silent --show-error -H "X-KianNet-Version-Code: 768" "$API_BASE/v1/bootstrap")"
+          echo "$BOOTSTRAP" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const x=JSON.parse(s);console.log(JSON.stringify({bootstrap:x.success,minimumVersion:x.minimumVersion,freeQuotaTotalMinutes:x.freeQuotaTotalMinutes}));if(!x.success||x.minimumVersion!=="2.4.6"||typeof x.freeQuotaTotalMinutes!=="number")process.exit(1)})'
+          VERSION="$(curl --fail --silent --show-error "$API_BASE/app/version-check?version=2.4.6")"
+          echo "$VERSION" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const x=JSON.parse(s);console.log(JSON.stringify({versionAllowed:x.allowed,minimumVersion:x.minimum_supported_version}));if(!x.success||!x.allowed)process.exit(1)})'
