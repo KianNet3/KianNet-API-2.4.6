@@ -288,6 +288,7 @@ export default {
         const byTelegram = await env.DB.prepare("SELECT id, telegram_id, device_id FROM users WHERE telegram_id = ?").bind(telegramId).first();
         const byDevice = deviceId ? await env.DB.prepare("SELECT id, telegram_id, device_id FROM users WHERE device_id = ?").bind(deviceId).first() : null;
         if (byDevice?.telegram_id && byDevice.telegram_id !== telegramId) return fail("App account is already linked to another Telegram account", 409, origin);
+        if (byTelegram?.device_id && deviceId && byTelegram.device_id !== deviceId) return fail("Telegram account is already linked to a different app account", 409, origin);
         if (byTelegram && byDevice && byTelegram.id !== byDevice.id) return fail("Telegram account and app account belong to different users", 409, origin);
         const userId = byTelegram?.id ?? byDevice?.id;
         if (userId) {
