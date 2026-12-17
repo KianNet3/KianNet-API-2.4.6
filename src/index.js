@@ -90,20 +90,22 @@ export default {
     try {
       if (url.pathname === "/health" && request.method === "GET") {
         const check = await env.DB.prepare("SELECT 1 AS ok").first();
-        return json({ success: true, service: "KianNet Central API", version: "1.1.0", database: check?.ok === 1 ? "connected" : "error" }, 200, origin);
+        return json({ success: true, service: "KianNet Central API", version: "1.1.0", database: check?.ok === 1 ? "connected" : "error", adminAuthConfigured: typeof env.ADMIN_API_KEY === "string" && env.ADMIN_API_KEY.length >= 16 }, 200, origin);
       }
 
       if (url.pathname === "/app/version-check" && request.method === "GET") {
         const suppliedVersion = url.searchParams.get("version") || "";
         const settings = await env.DB.prepare(
-          "SELECT setting_key, setting_value FROM app_settings WHERE setting_key IN ('latest_app_version','minimum_supported_app_version','app_update_message','app_download_url')"
+          "SELECT setting_key, setting_value FROM app_settings WHERE setting_key IN ('latest_app_version','minimum_supported_app_version','app_update_message','app_download_url','force_update')"
         ).all();
         const config = Object.fromEntries((settings.results || []).map(row => [row.setting_key, row.setting_value]));
         const latest = config.latest_app_version || "2.4.6";
-        const minimum = config.minimum_supported_app_version || "2.4.5";
+        const configuredMinimum = config.minimum_supported_app_version || "2.4.6";
+        const minimum = compareVersions(configuredMinimum, "2.4.6") < 0 ? "2.4.6" : configuredMinimum;
         const comparison = compareVersions(suppliedVersion, minimum);
         if (comparison === null) return fail("A valid app version is required", 400, origin);
-        const allowed = comparison >= 0;
+        const forceUpdate = config.force_update === "true";
+        const allowed = comparison >= 0 && !forceUpdate;
         return json({
           success: true, allowed, force_update: !allowed,
           current_version: latest, minimum_supported_version: minimum,
@@ -192,21 +194,38 @@ export default {
       if (url.pathname === "/admin/settings" && request.method === "PATCH") {
         const body = await readJson(request);
         const allowedKeys = {
-          default_free_daily_minutes: value => Number.isSafeInteger(value) && value >= 0 && value <= 1000000,
+          service_enabled: value => typeof value === "boolean",
+          maintenance_enabled: value => typeof value === "boolean",
+          blocked: value => typeof value === "boolean",
+          maintenance_message: value => typeof value === "string" && value.length <= 500,
+          default_free_daily_minutes: value => Number.isSafeInteger(value) && value >= 0 && value <= 1440,
           free_quota_enabled: value => typeof value === "boolean",
           free_quota_first_session_minutes: value => Number.isSafeInteger(value) && value >= 1 && value <= 1440,
+          free_config_refresh_minutes: value => Number.isSafeInteger(value) && value >= 5 && value <= 360,
           price_per_minute_30_days_toman: value => Number.isSafeInteger(value) && value >= 0 && value <= 100000000,
           price_per_minute_60_days_toman: value => Number.isSafeInteger(value) && value >= 0 && value <= 100000000,
           latest_app_version: value => typeof value === "string" && versionParts(value) !== null,
           minimum_supported_app_version: value => typeof value === "string" && versionParts(value) !== null,
+          force_update: value => typeof value === "boolean",
           app_update_message: value => typeof value === "string" && value.length <= 500,
-          app_download_url: value => typeof value === "string" && value.length <= 1000 && (value === "" || /^https:\/\//i.test(value))
+          app_download_url: value => typeof value === "string" && value.length <= 1000 && (value === "" || /^https:\/\//i.test(value)),
+          ad_title: value => typeof value === "string" && value.length <= 120,
+          ad_text: value => typeof value === "string" && value.length <= 2000,
+          ad_image_url: value => typeof value === "string" && value.length <= 1000 && (value === "" || /^https:\/\//i.test(value)),
+          ad_duration_seconds: value => Number.isSafeInteger(value) && value >= 1 && value <= 60,
+          ad_repeat_minutes: value => Number.isSafeInteger(value) && value >= 1 && value <= 1440,
+          announcement_enabled: value => typeof value === "boolean",
+          announcement_title: value => typeof value === "string" && value.length <= 120,
+          announcement_text: value => typeof value === "string" && value.length <= 2000
         };
         const updates = Object.entries(allowedKeys).filter(([key]) => body && Object.hasOwn(body, key));
         if (!updates.length || updates.some(([key, validate]) => !validate(body[key]))) return fail("Invalid settings payload", 400, origin);
         for (const [key] of updates) {
           await env.DB.prepare("INSERT INTO app_settings (setting_key, setting_value, updated_at) VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value, updated_at = excluded.updated_at")
             .bind(key, String(body[key])).run();
+        }
+        if (updates.some(([key]) => key.startsWith("announcement_"))) {
+          await env.DB.prepare("INSERT INTO app_settings (setting_key, setting_value, updated_at) VALUES ('announcement_updated_at', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) ON CONFLICT(setting_key) DO UPDATE SET setting_value=excluded.setting_value, updated_at=excluded.updated_at").run();
         }
         const freeUpdate = updates.find(([key]) => key === "default_free_daily_minutes");
         if (freeUpdate && body.apply_to_existing === true) {

@@ -3,9 +3,9 @@ name: Validate API
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, full-2.4-admin-functional]
   push:
-    branches: [main, api-version-and-global-settings, device-quota-engineering]
+    branches: [main, api-version-and-global-settings, device-quota-engineering, kian-panel-full-control-246]
 
 jobs:
   syntax-and-migrations:
@@ -47,7 +47,7 @@ jobs:
           SQL
           test "$(sqlite3 "$DB_FILE" 'SELECT purchased_daily_minutes FROM user_quotas WHERE user_id = 1;')" = "25"
           test "$(sqlite3 "$DB_FILE" "SELECT COUNT(*) FROM subscription_plans WHERE id = 'plan-test-1' AND enabled = 1;")" = "1"
-          test "$(sqlite3 "$DB_FILE" "SELECT setting_value FROM app_settings WHERE setting_key = 'minimum_supported_app_version';")" = "2.4.5"
+          test "$(sqlite3 "$DB_FILE" "SELECT setting_value FROM app_settings WHERE setting_key = 'minimum_supported_app_version';")" = "2.4.6"
           test "$(sqlite3 "$DB_FILE" "SELECT setting_value FROM app_settings WHERE setting_key = 'default_free_daily_minutes';")" = "70"
 
           test "$(sqlite3 "$DB_FILE" "SELECT COUNT(*) FROM devices WHERE device_id = 'kn246_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';")" = "1"

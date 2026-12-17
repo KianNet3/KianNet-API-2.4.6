@@ -1,0 +1,48 @@
+name: Deploy KianNet Staging API
+
+on:
+  push:
+    branches:
+      - kian-panel-full-control-246
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kian-net-staging-deploy
+  cancel-in-progress: true
+
+jobs:
+  deploy-staging:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install Wrangler
+        run: npm install --global wrangler@4
+      - name: Apply staging D1 migrations
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN"
+          wrangler d1 migrations apply kian-net-staging --remote --config=wrangler.staging.toml
+      - name: Deploy staging Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: wrangler deploy --config=wrangler.staging.toml
+      - name: Verify deployed API for Admin 2.4 and Android 2.4.6
+        env:
+          API_BASE: https://kiannet-api-staging.kian-shirvani-88.workers.dev
+        run: |
+          set -euo pipefail
+          HEALTH="$(curl --fail --silent --show-error "$API_BASE/health")"
+          echo "$HEALTH" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const x=JSON.parse(s);console.log(JSON.stringify({health:x.success,database:x.database,adminAuthConfigured:x.adminAuthConfigured}));if(!x.success||x.database!=="connected"||!x.adminAuthConfigured)process.exit(1)})'
+          BOOTSTRAP="$(curl --fail --silent --show-error -H "X-KianNet-Version-Code: 768" "$API_BASE/v1/bootstrap")"
+          echo "$BOOTSTRAP" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const x=JSON.parse(s);console.log(JSON.stringify({bootstrap:x.success,minimumVersion:x.minimumVersion,freeQuotaTotalMinutes:x.freeQuotaTotalMinutes}));if(!x.success||x.minimumVersion!=="2.4.6"||typeof x.freeQuotaTotalMinutes!=="number")process.exit(1)})'
+          VERSION="$(curl --fail --silent --show-error "$API_BASE/app/version-check?version=2.4.6")"
+          echo "$VERSION" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const x=JSON.parse(s);console.log(JSON.stringify({versionAllowed:x.allowed,minimumVersion:x.minimum_supported_version}));if(!x.success||!x.allowed)process.exit(1)})'

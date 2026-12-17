@@ -84,7 +84,7 @@ function quotaNumbers(quota, nowMs) {
 }
 async function activeSession(env, deviceId) {
   return env.DB.prepare(
-    "SELECT session_id, last_heartbeat_ms, quota_date FROM device_sessions WHERE device_id=? AND active=1 ORDER BY started_at_ms DESC LIMIT 1"
+    "SELECT session_id, started_at_ms, last_heartbeat_ms, session_limit_ms, quota_date FROM device_sessions WHERE device_id=? AND active=1 ORDER BY started_at_ms DESC LIMIT 1"
   ).bind(deviceId).first();
 }
 async function settle(env, ctx, nowMs) {
@@ -97,7 +97,11 @@ async function settle(env, ctx, nowMs) {
       .bind(today, nowMs, session.session_id).run();
     return { quota, active: true, limitReached: false };
   }
-  const elapsed = Math.max(0, nowMs - Number(session.last_heartbeat_ms || nowMs));
+  const elapsedSinceHeartbeat = Math.max(0, nowMs - Number(session.last_heartbeat_ms || nowMs));
+  const sessionLimit = Math.max(0, Number(session.session_limit_ms || 0));
+  const elapsedBeforeHeartbeat = Math.max(0, Number(session.last_heartbeat_ms || nowMs) - Number(session.started_at_ms || nowMs));
+  const sessionTimeRemaining = sessionLimit > 0 ? Math.max(0, sessionLimit - elapsedBeforeHeartbeat) : elapsedSinceHeartbeat;
+  const elapsed = Math.min(elapsedSinceHeartbeat, sessionTimeRemaining);
   const nums = quotaNumbers(quota, nowMs);
   const freeCharge = Math.min(elapsed, nums.freeRemainingMs);
   const paidCharge = Math.min(Math.max(0, elapsed - freeCharge), nums.paidRemainingMs);
@@ -108,7 +112,8 @@ async function settle(env, ctx, nowMs) {
     "UPDATE user_quotas SET free_used_ms=?, purchased_used_ms=?, used_today_minutes=?, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE user_id=?"
   ).bind(newFreeUsed, newPaidUsed, usedMinutes, ctx.userId).run();
   const remaining = Math.max(0, nums.remainingMs - freeCharge - paidCharge);
-  const reached = remaining <= 0;
+  const sessionLimitReached = sessionLimit > 0 && nowMs - Number(session.started_at_ms || nowMs) >= sessionLimit;
+  const reached = remaining <= 0 || sessionLimitReached;
   await env.DB.prepare(
     "UPDATE device_sessions SET last_heartbeat_ms=?, active=? WHERE session_id=?"
   ).bind(nowMs, reached ? 0 : 1, session.session_id).run();
@@ -129,24 +134,47 @@ async function snapshot(env, ctx, origin, nowMs = Date.now()) {
 
 export async function handleDeviceApi(request, env, origin = null) {
   const url = new URL(request.url);
+  const appVersionCode = Number(request.headers.get("X-KianNet-Version-Code") || 0);
+  if (!Number.isInteger(appVersionCode) || appVersionCode < 768) {
+    return error("app_update_required", 426, origin);
+  }
   if (url.pathname === "/v1/bootstrap" && request.method === "GET") {
     const rows = await env.DB.prepare("SELECT setting_key, setting_value FROM app_settings").all();
     const settings = Object.fromEntries((rows.results || []).map(row => [row.setting_key, row.setting_value]));
+    let adItems = [];
+    try { adItems = JSON.parse(settings.ads_items || "[]"); } catch { adItems = []; }
+    const firstAd = adItems.find(item => item && item.enabled) || {};
+    const number = (key, fallback, min, max) => Math.max(min, Math.min(max, Number.isFinite(Number(settings[key])) ? Math.trunc(Number(settings[key])) : fallback));
+    const freeQuotaTotalMinutes = number("default_free_daily_minutes", 70, 0, 1440);
+    const freeQuotaFirstSessionMinutes = Math.min(number("free_quota_first_session_minutes", 40, 1, 1440), Math.max(1, freeQuotaTotalMinutes - 1));
     return reply({
-      success: true, enabled: settings.service_enabled !== "false",
+      success: true,
+      enabled: settings.service_enabled !== "false",
       maintenance: settings.maintenance_enabled === "true",
+      blocked: settings.blocked === "true",
       freeQuotaEnabled: settings.free_quota_enabled !== "false",
-      freeQuotaTotalMinutes: Number(settings.default_free_daily_minutes || 70),
-      freeQuotaFirstSessionMinutes: Number(settings.free_quota_first_session_minutes || 40),
+      freeQuotaTotalMinutes,
+      freeQuotaFirstSessionMinutes,
+      freeConfigRefreshMinutes: number("free_config_refresh_minutes", 30, 5, 360),
       targetVersionName: settings.latest_app_version || "2.4.6",
-      minimumVersion: settings.minimum_supported_app_version || "2.4.5",
-      forceUpdate: false,
-      message: settings.maintenance_message || "",
+      minimumVersion: !settings.minimum_supported_app_version || settings.minimum_supported_app_version === "2.4.5" ? "2.4.6" : settings.minimum_supported_app_version,
+      forceUpdate: settings.force_update === "true",
+      updateUrl: settings.app_download_url || "https://t.me/kian_Net1",
+      message: settings.maintenance_message || settings.app_update_message || "",
       announcementEnabled: settings.announcement_enabled === "true",
       announcementTitle: settings.announcement_title || "",
       announcementText: settings.announcement_text || "",
-      adEnabled: settings.ads_home_enabled === "true",
-      adTitle: "KianNet", adText: "", adImageUrl: "", adPlacement: "home",
+      announcementUpdatedAt: settings.announcement_updated_at || "",
+      adEnabled: settings.ads_home_enabled === "true" || settings.ads_interstitial_enabled === "true",
+      adHomeEnabled: settings.ads_home_enabled === "true",
+      adInterstitialEnabled: settings.ads_interstitial_enabled === "true",
+      adTitle: settings.ad_title || firstAd.title || "KianNet",
+      adText: settings.ad_text || firstAd.title || "",
+      adImageUrl: settings.ad_image_url || firstAd.image_url || "",
+      adTargetUrl: firstAd.target_url || "",
+      adDurationSeconds: number("ad_duration_seconds", 8, 1, 60),
+      adRepeatMinutes: number("ad_repeat_minutes", 60, 1, 1440),
+      adPlacement: "home",
       serverTime: Date.now()
     }, 200, origin);
   }
@@ -175,16 +203,43 @@ export async function handleDeviceApi(request, env, origin = null) {
   }
   const ctx = await deviceContext(request, env);
   if (ctx.error) return error(ctx.error, ctx.status, origin);
-  if (url.pathname === "/v1/status" && request.method === "GET") return snapshot(env, ctx, origin);
+  if (url.pathname === "/v1/status" && request.method === "GET") {
+    const rows = await env.DB.prepare("SELECT setting_key, setting_value FROM app_settings WHERE setting_key IN ('service_enabled', 'maintenance_enabled', 'blocked', 'maintenance_message', 'force_update')").all();
+    const policy = Object.fromEntries((rows.results || []).map(row => [row.setting_key, row.setting_value]));
+    const message = policy.maintenance_message || "سرویس KianNet موقتاً در دسترس نیست";
+    if (policy.force_update === "true") return error("app_update_required", 426, origin);
+    if (policy.blocked === "true") return error(message, 403, origin);
+    if (policy.maintenance_enabled === "true" || policy.service_enabled === "false") return error(message, 503, origin);
+    return snapshot(env, ctx, origin);
+  }
   if (url.pathname === "/v1/start" && request.method === "POST") {
+    const policyRows = await env.DB.prepare("SELECT setting_key, setting_value FROM app_settings WHERE setting_key IN ('service_enabled', 'maintenance_enabled', 'blocked', 'maintenance_message')").all();
+    const policy = Object.fromEntries((policyRows.results || []).map(row => [row.setting_key, row.setting_value]));
+    const policyMessage = policy.maintenance_message || "سرویس KianNet موقتاً در دسترس نیست";
+    if (policy.force_update === "true") return error("app_update_required", 426, origin);
+    if (policy.blocked === "true") return error(policyMessage, 403, origin);
+    if (policy.maintenance_enabled === "true") return error(policyMessage, 503, origin);
+    if (policy.service_enabled === "false") return error(policyMessage, 503, origin);
     const now = Date.now();
     const settled = await settle(env, ctx, now);
     const numbers = quotaNumbers(settled.quota, now);
     if (settled.active) return reply({ success: true, started: true, active: true, remainingMs: numbers.remainingMs, totalMs: numbers.totalMs }, 200, origin);
     if (numbers.remainingMs <= 0) return error("daily_quota_exhausted", 403, origin);
+    let sessionLimitMs = numbers.remainingMs;
+    if (numbers.freeRemainingMs > 0 && numbers.paidRemainingMs <= 0) {
+      const firstSetting = await env.DB.prepare("SELECT setting_value FROM app_settings WHERE setting_key='free_quota_first_session_minutes'").first();
+      const dailyFreeMinutes = Math.max(0, Number(settled.quota.free_daily_minutes || 0));
+      const firstMinutes = Math.min(
+        Math.max(1, Number(firstSetting?.setting_value ?? 40)),
+        Math.max(1, dailyFreeMinutes - 1)
+      );
+      const firstLimitMs = firstMinutes * 60000;
+      const firstRemainingMs = Math.max(0, firstLimitMs - Number(settled.quota.free_used_ms || 0));
+      if (firstRemainingMs > 0) sessionLimitMs = Math.min(sessionLimitMs, firstRemainingMs);
+    }
     await env.DB.prepare(
-      "INSERT INTO device_sessions (session_id, device_id, started_at_ms, last_heartbeat_ms, quota_date, active) VALUES (?, ?, ?, ?, ?, 1)"
-    ).bind(crypto.randomUUID(), ctx.id, now, now, tehranDate(new Date(now))).run();
+      "INSERT INTO device_sessions (session_id, device_id, started_at_ms, last_heartbeat_ms, session_limit_ms, quota_date, active) VALUES (?, ?, ?, ?, ?, ?, 1)"
+    ).bind(crypto.randomUUID(), ctx.id, now, now, sessionLimitMs, tehranDate(new Date(now))).run();
     return reply({ success: true, started: true, active: true, remainingMs: numbers.remainingMs, totalMs: numbers.totalMs }, 200, origin);
   }
   if (url.pathname === "/v1/heartbeat" && request.method === "POST") {
